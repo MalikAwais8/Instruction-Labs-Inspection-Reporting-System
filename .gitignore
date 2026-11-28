@@ -22,6 +22,9 @@
 /database/*.sqlite
 /storage/install.lock
 
+# Local project notes (not published)
+/README.md
+
 # Local tooling
 /.idea/
 /.vscode/

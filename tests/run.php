@@ -4813,7 +4813,6 @@ $run('migration 0023 installs separate leadership roles and Lab wording', static
         'database/seeders/ChecklistSeeder.php' => ['laboratory'],
         'config/permissions.php' => ['laboratory'],
         'app/Http/Controllers/Admin/LabController.php' => ['laboratory'],
-        'README.md' => ['laboratory'],
         'docs/03-schema.md' => ['Laboratories', 'Director IT / Vice Chancellor'],
         'docs/04-permissions.md' => ['View laboratories', 'Director IT/VC', 'Director IT / VC', "bird's-eye charts"],
         'docs/05-routes.md' => ['Director IT/VC'],
