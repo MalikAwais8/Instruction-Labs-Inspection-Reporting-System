@@ -1,0 +1,51 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/../app/bootstrap.php';
+
+use App\Console\Console;
+
+$console = new Console();
+
+$commands = [
+    __DIR__ . '/../app/Console/Commands/MigrateCommand.php',
+    __DIR__ . '/../app/Console/Commands/MigrateRollbackCommand.php',
+    __DIR__ . '/../app/Console/Commands/MigrateStatusCommand.php',
+    __DIR__ . '/../app/Console/Commands/DbSeedCommand.php',
+    __DIR__ . '/../app/Console/Commands/AdminCreateCommand.php',
+    __DIR__ . '/../app/Console/Commands/AdminResetPasswordCommand.php',
+    __DIR__ . '/../app/Console/Commands/PermissionsSyncCommand.php',
+    __DIR__ . '/../app/Console/Commands/KeyGenerateCommand.php',
+    __DIR__ . '/../app/Console/Commands/HealthCommand.php',
+    __DIR__ . '/../app/Console/Commands/AssetsPublishCommand.php',
+    __DIR__ . '/../app/Console/Commands/SettingsListCommand.php',
+    __DIR__ . '/../app/Console/Commands/SettingsSetCommand.php',
+    __DIR__ . '/../app/Console/Commands/InstallCommand.php',
+    __DIR__ . '/../app/Console/Commands/AssignmentRepairCommand.php',
+];
+
+foreach ($commands as $file) {
+    if (is_file($file)) {
+        require_once $file;
+    }
+}
+
+// Register commands (instantiated after require).
+$console->add(new MigrateCommand());
+$console->add(new MigrateRollbackCommand());
+$console->add(new MigrateStatusCommand());
+$console->add(new DbSeedCommand());
+$console->add(new AdminCreateCommand());
+$console->add(new AdminResetPasswordCommand());
+$console->add(new PermissionsSyncCommand());
+$console->add(new KeyGenerateCommand());
+$console->add(new HealthCommand());
+$console->add(new AssetsPublishCommand());
+$console->add(new SettingsListCommand());
+$console->add(new SettingsSetCommand());
+$console->add(new InstallCommand());
+$console->add(new AssignmentRepairCommand());
+
+exit($console->run($argv));

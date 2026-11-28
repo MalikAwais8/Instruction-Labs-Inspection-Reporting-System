@@ -1,0 +1,35 @@
+# Dependencies
+/vendor/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Runtime storage (never commit)
+/storage/logs/*
+/storage/sessions/*
+/storage/cache/*
+/storage/reports/*
+/storage/uploads/*
+/storage/backups/*
+!/storage/**/.gitkeep
+
+# Database artefacts
+*.sql.gz
+/it_lab_inspection_hosted.sql
+/storage/*.zip
+/database/*.sqlite
+/storage/install.lock
+
+# Local tooling
+/.idea/
+/.vscode/
+.phpunit.result.cache
+.phpunit.cache/
+composer.phar
+*.log
+
+# OS noise
+.DS_Store
+Thumbs.db

@@ -1,0 +1,27 @@
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /inslab/public/
+
+    # Redirect to HTTPS (uncomment in production behind a load balancer).
+    # RewriteCond %{HTTPS} !=on
+    # RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+    # Serve existing files directly.
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+
+    # Route everything through the front controller.
+    RewriteRule ^ index.php [L]
+</IfModule>
+
+# Allow the damage-report attachment picker to accept 20 MB images.
+<IfModule php_module>
+    php_value upload_max_filesize 20M
+    php_value post_max_size 512M
+    php_value memory_limit 512M
+</IfModule>
+
+# Block access to sensitive directories and files.
+<FilesMatch "(\.env|\.git|composer\.|package\.json)">
+    Require all denied
+</FilesMatch>

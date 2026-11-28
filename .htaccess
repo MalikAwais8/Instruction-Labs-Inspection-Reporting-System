@@ -1,0 +1,8 @@
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /inslab/
+
+    # Route all requests through the public front controller.
+    RewriteCond %{REQUEST_URI} !^/inslab/public/ [NC]
+    RewriteRule ^ public/index.php [L,QSA]
+</IfModule>
