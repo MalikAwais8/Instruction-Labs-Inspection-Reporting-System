@@ -14,6 +14,7 @@
  * @var array<string,array{label:string,description:string,roles:array<int,string>}> $chartDefinitions
  * @var array<string,array{enabled:bool,mode:string,user_ids:array<int,int>}> $chartVisibility
  * @var array<int,array{id:int,full_name:string,email:string,role_names:string}> $chartUsers
+ * @var string $appVersion
  * @var string $universityName
  * @var string $systemName
  * @var string $shortName
@@ -36,7 +37,10 @@
         <h1 class="h4 mb-1">System settings</h1>
         <p class="small text-secondary mb-0">General policy, identity, guide access and report appearance are configured here.</p>
     </div>
-    <span class="badge text-bg-secondary">Phone limit: <?= e((string) ($phoneMaxDigits ?? phone_max_digits())) ?> digits</span>
+    <div class="d-flex flex-wrap gap-2">
+        <span class="badge text-bg-secondary">Version: <?= e($appVersion) ?></span>
+        <span class="badge text-bg-secondary">Phone limit: <?= e((string) ($phoneMaxDigits ?? phone_max_digits())) ?> digits</span>
+    </div>
 </div>
 
 <div class="row g-4 pb-5">
@@ -85,7 +89,8 @@
                                 <?php else: ?>
                                     <input type="text" class="form-control"
                                            id="setting_<?= e(str_replace('.', '_', $key)) ?>"
-                                           name="settings[<?= e($key) ?>]" value="<?= e($value) ?>" maxlength="255">
+                                           name="settings[<?= e($key) ?>]" value="<?= e($value) ?>"
+                                           maxlength="<?= $key === 'general.app_version' ? '64' : '255' ?>">
                                 <?php endif; ?>
 
                                 <?php if (!empty($row['description'])): ?>

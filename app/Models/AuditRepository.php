@@ -122,4 +122,22 @@ final class AuditRepository
             ['since' => $since]
         );
     }
+
+    /**
+     * Delete audit entries older than the given number of days.
+     *
+     * A zero day count deliberately means "all entries" and is only exposed
+     * to system administrators after confirmation and password re-check.
+     */
+    public function purge(int $days): int
+    {
+        if ($days <= 0) {
+            return Database::execute('DELETE FROM audit_logs');
+        }
+
+        return Database::execute(
+            'DELETE FROM audit_logs WHERE created_at < DATE_SUB(NOW(6), INTERVAL :days DAY)',
+            ['days' => $days]
+        );
+    }
 }

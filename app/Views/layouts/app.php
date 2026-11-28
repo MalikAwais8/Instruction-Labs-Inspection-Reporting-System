@@ -18,6 +18,7 @@ $showLogo = SettingService::bool('general.show_logo', true);
 $showUniversity = SettingService::bool('general.show_university_name', true);
 $showSystem = SettingService::bool('general.show_system_name', true);
 $showFooter = SettingService::bool('general.show_footer', true);
+$appVersion = SettingService::appVersion();
 $footerText = trim((string) setting('general.footer_text', ''));
 $supportEmail = trim((string) setting('general.support_email', ''));
 $footerParts = [];
@@ -264,7 +265,7 @@ $structureActive = strncmp((string) $current_route, 'admin.blocks', 11) === 0
                     <?php if ($footer !== ''): ?>
                         <span><?= e($footer) ?></span>
                     <?php endif; ?>
-                    <span>Version <?= e(config('app.version', '1.0.0')) ?></span>
+                    <span>Version <?= e($appVersion) ?></span>
                 </footer>
             <?php endif; ?>
         </div>

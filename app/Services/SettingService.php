@@ -13,6 +13,9 @@ use App\Support\Config;
  */
 final class SettingService
 {
+    /** Administrator-managed version shown in the footer and admin screens. */
+    public const APP_VERSION_KEY = 'general.app_version';
+
     private static ?array $cache = null;
 
     private static ?SettingRepository $repository = null;
@@ -173,6 +176,23 @@ final class SettingService
     public static function shortName(): string
     {
         return (string) self::get('general.short_name', config('app.short_name', 'IT Lab Inspection'));
+    }
+
+    /**
+     * Version label maintained by a system administrator in Settings.
+     *
+     * The environment value is a fallback only, so a deployment keeps showing
+     * a sensible version until the administrator sets the live one.
+     */
+    public static function appVersion(): string
+    {
+        $version = trim((string) self::get(self::APP_VERSION_KEY, ''));
+
+        if ($version !== '') {
+            return $version;
+        }
+
+        return trim((string) Config::get('app.version', '0.1.0'));
     }
 
     public static function bootClock(): void

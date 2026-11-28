@@ -99,6 +99,7 @@ final class SettingsController extends Controller
             'pdfMonogramDimensions' => PdfSettings::monogramDimensions(),
             'pdfFilters'    => PdfSettings::filterDefinitions(),
             'phoneMaxDigits' => phone_max_digits(),
+            'appVersion'    => SettingService::appVersion(),
         ], $this->identityData()));
     }
 
@@ -149,6 +150,7 @@ final class SettingsController extends Controller
         $validator = $this->validate($values, [
             'general.allowed_email_domains' => 'required|string|max:255',
             'general.timezone'              => 'required|string|max:64',
+            'general.app_version'           => 'required|string|max:64|regex:/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/',
         ], $labels);
 
         if ($validator->fails()) {

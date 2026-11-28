@@ -1,7 +1,7 @@
 <?php /** @var string $title */ ?>
 <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
   <h2 class="h5 mb-0"><?= e($title) ?></h2>
-  <span class="text-muted small">Current system version (XAMPP/local deployment context)</span>
+  <span class="text-muted small">Current version: <?= e(\App\Services\SettingService::appVersion()) ?></span>
 </div>
 
 <div class="card mb-3"><div class="card-body">
@@ -62,7 +62,7 @@
 <div class="card mb-3"><div class="card-body">
   <h3 class="h6">6. Governance, settings, and readiness checks</h3>
   <ul class="mb-0">
-    <li><strong>Audit trail</strong>: review sensitive actions in Audit logs (view access depends on permissions). Audit records are immutable and cannot be edited or deleted in-app.</li>
+    <li><strong>Audit trail</strong>: review sensitive actions in Audit logs (view access depends on permissions). Records cannot be edited. System administrators can purge entries older than 1–4 weeks or all entries; the cleanup itself is logged.</li>
     <li><strong>Settings</strong>: maintain university/system settings, timezone, allowed email domains, web logo, PDF monogram, and PDF filter visibility as applicable. Settings are managed configuration entries (not deletable records).</li>
     <li><strong>Permissions catalog</strong>: permission definitions are system/catalog-managed (not deletable); manage access by granting/revoking permissions and assigning roles within guard-rails.</li>
     <li><strong>Constraint-aware control</strong>: where permanent deletion is unsafe due to database/history constraints, the system blocks it and explains why and what must be removed/handled first, and suggests safe alternatives (archive/deactivate/retire/suspend).</li>

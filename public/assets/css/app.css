@@ -679,6 +679,34 @@ select.form-select[size]:not([size="1"]) {
     fill: currentColor;
 }
 
+/* Hide browser-native password reveal/clear controls so the app's eye button
+   is the only toggle shown in password fields. */
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear,
+input[type="password"]::-webkit-credentials-auto-fill-button,
+input[type="password"]::-webkit-contacts-auto-fill-button,
+input[type="password"]::-webkit-caps-lock-indicator {
+    display: none !important;
+    visibility: hidden;
+    width: 0;
+    height: 0;
+    margin: 0;
+    pointer-events: none;
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+/* Password fields in standard Bootstrap forms. */
+.input-group > .password-toggle {
+    flex: 0 0 auto;
+}
+
+.password-toggle svg {
+    width: 1rem;
+    height: 1rem;
+    fill: currentColor;
+}
+
 /* ------------------------------------------------------- report date field */
 .report-date-field {
     position: relative;

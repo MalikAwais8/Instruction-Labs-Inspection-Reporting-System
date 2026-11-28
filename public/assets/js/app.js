@@ -54,6 +54,8 @@ document.addEventListener('DOMContentLoaded', function () {
             var showing = input.getAttribute('type') === 'text';
             input.setAttribute('type', showing ? 'password' : 'text');
             button.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+            button.setAttribute('aria-pressed', showing ? 'false' : 'true');
+            button.setAttribute('title', showing ? 'Show password' : 'Hide password');
             button.innerHTML = showing
                 ? '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3c-3.5 0-6.4 2.1-7.7 5a1 1 0 0 0 0 1C1.6 12.3 4.5 15 8 15s6.4-2.7 7.7-6a1 1 0 0 0 0-1C14.4 5.1 11.5 3 8 3zm0 10.5A4.5 4.5 0 1 1 8 4.5a4.5 4.5 0 0 1 0 9zm0-7A2.5 2.5 0 1 0 8 11a2.5 2.5 0 0 0 0-4.5z"/></svg>'
                 : '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.05 3.05a.75.75 0 0 1 0 1.06C3.6 5.7 5.6 6.9 8 6.9c.7 0 1.36-.12 1.97-.33l-.9.9A3.5 3.5 0 0 0 8 10.5c0 .42.1.82.27 1.17l-1.44 1.44A6.46 6.46 0 0 1 1.34 4.11a.75.75 0 0 1 .71-.96zM8 3C4.5 3 1.6 5.7.33 9a1 1 0 0 0 0 1C1.6 13.3 4.5 16 8 16c1.42 0 2.72-.45 3.85-1.2l3.1 3.1a.75.75 0 1 1-1.06 1.06L2.05 3.05a.75.75 0 0 1 1.06 0l-.06-.06zM8 13.5c-2.2 0-4.07-1.35-5-3.25.66-1.2 1.7-2.2 3-2.88l-.98.98a2 2 0 0 0 2.9 2.9l.98-.98c.68 1.3 1.68 2.34 2.88 3-.9 1.9-2.8 3.25-5 3.25z"/></svg>';

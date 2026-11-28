@@ -25,6 +25,7 @@ return new class extends Seeder {
             'general.allowed_email_domains'           => implode(',', $domains),
             'general.default_locale'                  => 'en',
             'general.phone_max_digits'                => 11,
+            SettingService::APP_VERSION_KEY            => (string) Config::get('app.version', '0.1.0'),
             'inspection.damage_required_on_fail'      => true,
             'inspection.reinspection_blocks_completion' => true,
             'inspection.retain_previous_assignee_access' => false,

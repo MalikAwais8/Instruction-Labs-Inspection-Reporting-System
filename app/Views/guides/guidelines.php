@@ -130,7 +130,7 @@ $relatedGuidesAllowed = $isSystemAdmin || \App\Services\SettingService::bool('gu
         <li>Prefer deactivating, archiving or retiring a record when history must be kept. Normal delete works only when no dependent records reference it; the system explains the exact blockers.</li>
         <li>System Administrators can Force delete blocks, labs, users, templates, schedules and inspection periods together with their dependent data. This is destructive, audited, and only available to administrators.</li>
         <li>Archive is a soft delete: the record disappears from active use while historical records remain. Restore makes it available again when dependency checks allow.</li>
-        <li>Audit entries are read-only and immutable; they cannot be edited or deleted in the application.</li>
+        <li>Audit entries cannot be edited. Only system administrators can purge old entries or clear the trail; the purge is recorded as a security event.</li>
         <li>When an action is blocked, read the explanation: it gives the safe next step (archive, deactivate, retire or remove dependencies).</li>
       </ul>
     </div></div>

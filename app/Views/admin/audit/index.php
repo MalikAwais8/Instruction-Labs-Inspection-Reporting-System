@@ -4,8 +4,47 @@
  * @var \App\Support\Paginator $paginator
  * @var array<string,mixed> $filters
  * @var string $queryString
+ * @var bool $canPurge
+ * @var array<string,string> $purgeOptions
  */
 ?>
+
+<?php if ($canPurge): ?>
+    <div class="card border-danger shadow-sm mb-4">
+        <div class="card-body">
+            <div class="d-flex align-items-start gap-2 mb-3">
+                <span class="text-danger"><?= icon('trash') ?></span>
+                <div>
+                    <h2 class="h6 text-uppercase text-danger mb-1">Audit log cleanup</h2>
+                    <p class="small text-secondary mb-0">
+                        Remove old audit entries to keep this page responsive. This cannot be undone;
+                        the cleanup action itself remains in the trail.
+                    </p>
+                </div>
+            </div>
+
+            <form method="post" action="<?= e(route('admin.audit.purge')) ?>" class="row g-2 align-items-end">
+                <?= csrf_field() ?>
+                <div class="col-md-4">
+                    <label for="purge_range" class="form-label small">Delete entries</label>
+                    <select class="form-select form-select-sm" id="purge_range" name="range">
+                        <?php foreach ($purgeOptions as $value => $label): ?>
+                            <option value="<?= e($value) ?>"><?= e($label) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-12">
+                    <button type="submit" class="btn btn-sm btn-outline-danger"
+                            data-confirm="Delete the selected audit entries? This cannot be undone."
+                            data-confirm-title="Purge audit logs"
+                            data-confirm-label="Delete entries">
+                        <?= icon('trash') ?> Delete selected audit entries
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+<?php endif; ?>
 
 <div class="card shadow-sm mb-4">
     <div class="card-body">

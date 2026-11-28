@@ -5314,6 +5314,223 @@ $run('dashboard graphs have configurable visibility and a readable lab workload 
     }
 });
 
+$run('password fields expose show/hide toggles', static function (TestAssertions $t): void {
+    $partial = (string) file_get_contents(BASE_PATH . '/app/Views/components/password-field.php');
+    $profile = (string) file_get_contents(BASE_PATH . '/app/Views/profile/password.php');
+    $createUser = (string) file_get_contents(BASE_PATH . '/app/Views/admin/users/create.php');
+    $login = (string) file_get_contents(BASE_PATH . '/app/Views/auth/login.php');
+    $reauth = (string) file_get_contents(BASE_PATH . '/app/Views/auth/reauth.php');
+    $script = (string) file_get_contents(BASE_PATH . '/public/assets/js/app.js');
+    $style = (string) file_get_contents(BASE_PATH . '/public/assets/css/app.css');
+
+    $t->contains('::-ms-reveal', $style, 'Edge/IE native password reveal control must be hidden');
+    $t->contains('::-webkit-credentials-auto-fill-button', $style, 'Chromium/Safari native password reveal control must be hidden');
+    $t->contains('display: none !important', $style, 'native password controls must be suppressed reliably');
+    $t->contains('data-toggle-password="', $partial, 'the password partial must wire each field to the shared toggle script');
+    $t->contains('aria-pressed="false"', $partial, 'the password toggle must expose its initial state');
+    $t->contains("setAttribute('aria-pressed'", $script, 'the shared script must update the toggle state');
+    $t->contains("setAttribute('title'", $script, 'the shared script must update the toggle tooltip');
+
+    foreach ([$profile, $createUser] as $form) {
+        $t->contains("View::partial('components.password-field'", $form, 'password inputs must use the shared field partial');
+    }
+
+    foreach ([$login, $reauth] as $authView) {
+        $t->contains('data-toggle-password="password"', $authView, 'the authentication password field must keep its eye toggle');
+        $t->contains('aria-pressed="false"', $authView, 'the authentication toggle must expose its initial state');
+    }
+});
+
+$run('audit log cleanup is system-administrator-only and audited', static function (TestAssertions $t): void {
+    $routes = (string) file_get_contents(BASE_PATH . '/routes/web.php');
+    $controller = (string) file_get_contents(BASE_PATH . '/app/Http/Controllers/Admin/AuditController.php');
+    $repository = (string) file_get_contents(BASE_PATH . '/app/Models/AuditRepository.php');
+    $view = (string) file_get_contents(BASE_PATH . '/app/Views/admin/audit/index.php');
+    $permissions = (string) file_get_contents(BASE_PATH . '/config/permissions.php');
+
+    $routePosition = strpos($routes, "'admin.audit.purge'");
+    $t->ok($routePosition !== false, 'the audit purge route must be registered');
+    $routeBlock = $routePosition === false ? '' : substr($routes, $routePosition, 500);
+    $t->contains("'csrf', 'reauth'", $routeBlock, 'audit purge must require CSRF protection and a recent password');
+    $t->contains("'permission' => 'audit.view'", $routeBlock, 'audit purge must sit behind the audit-view permission');
+
+    $t->contains('Only a system administrator can purge audit entries.', $controller, 'the controller must reject non-administrators');
+    $t->contains('PermissionService::isOwner($user)', $controller, 'the administrator check must include the system owner');
+    $t->contains('AuditService::log(', $controller, 'the purge itself must be written to the audit trail');
+    $t->contains('audit.purge', $controller, 'the purge must use a dedicated audit action');
+
+    foreach ([
+        "'1_week'  => ['days' => 7",
+        "'2_weeks' => ['days' => 14",
+        "'3_weeks' => ['days' => 21",
+        "'4_weeks' => ['days' => 28",
+        "'all'     => ['days' => 0",
+    ] as $option) {
+        $t->contains($option, $controller, 'the purge controller must offer the requested cleanup range: ' . $option);
+    }
+
+    $t->contains('if ($days <= 0)', $repository, 'the zero-day option must mean all entries');
+    $t->contains('INTERVAL :days DAY', $repository, 'old audit entries must be removed by age');
+    $t->contains('if ($canPurge):', $view, 'the cleanup card must be hidden from non-administrators');
+    $t->contains('name="range"', $view, 'the cleanup form must submit the selected range');
+    $t->contains('data-confirm=', $view, 'the destructive cleanup must ask for confirmation');
+    $t->contains('Only system administrators may purge old entries.', $permissions, 'the permission description must match the new cleanup rule');
+
+    $container = \App\Support\Container::class;
+    $previousUser = $container::get('auth.user');
+    $hadPreviousUser = $container::has('auth.user');
+
+    try {
+        $container::set('auth.user', ['id' => 99999999, 'is_system_owner' => 0]);
+        $controllerInstance = new \App\Http\Controllers\Admin\AuditController();
+        $controllerInstance->setContext(
+            new \App\Support\Request('POST', '/admin/audit-logs/purge', [], ['range' => '1_week']),
+            []
+        );
+
+        $rejected = false;
+
+        try {
+            $controllerInstance->purge();
+        } catch (\App\Support\HttpException $e) {
+            $rejected = $e->getStatusCode() === 403;
+        }
+
+        $t->ok($rejected, 'a non-system-administrator must receive HTTP 403 from the purge endpoint');
+    } finally {
+        if ($hadPreviousUser) {
+            $container::set('auth.user', $previousUser);
+        } else {
+            $container::forget('auth.user');
+        }
+    }
+
+    if (!\App\Support\Database::isConnected()) {
+        printf("      skipped: database unavailable\n");
+
+        return;
+    }
+
+    $db = \App\Support\Database::pdo();
+    $rollback = new class extends \RuntimeException {
+    };
+    $marker = 'TEST-AUDIT-PURGE-' . substr(md5((string) microtime(true)), 0, 8);
+    $countMarker = static function () use ($marker): int {
+        return (int) \App\Support\Database::fetchValue(
+            'SELECT COUNT(*) FROM audit_logs WHERE actor_name = :marker',
+            ['marker' => $marker]
+        );
+    };
+
+    try {
+        $db->beginTransaction();
+
+        foreach ([0, 8, 15, 30] as $ageDays) {
+            \App\Support\Database::insert(
+                'INSERT INTO audit_logs
+                    (actor_id, actor_name, actor_role, action, entity_type, entity_id, entity_label,
+                     severity, summary, changes, ip_address, user_agent, request_id, created_at)
+                 VALUES
+                    (NULL, :marker, :role, :action, :entity, NULL, :label,
+                     :severity, :summary, NULL, NULL, NULL, NULL, :created_at)',
+                [
+                    'marker'    => $marker,
+                    'role'      => 'system_administrator',
+                    'action'    => 'test.audit_purge',
+                    'entity'    => 'security',
+                    'label'     => $marker,
+                    'severity'  => 'info',
+                    'summary'   => 'TEST audit purge fixture',
+                    'created_at' => gmdate('Y-m-d H:i:s', time() - ($ageDays * 86400)),
+                ]
+            );
+        }
+
+        $t->same(4, $countMarker(), 'the purge fixture must insert four dated audit entries');
+        $deleted = (new \App\Models\AuditRepository())->purge(7);
+        $t->ok($deleted >= 3, 'a one-week purge must remove the three aged fixture entries');
+        $t->same(1, $countMarker(), 'a recent audit entry must survive a one-week purge');
+
+        throw $rollback;
+    } catch (\RuntimeException $e) {
+        if ($e !== $rollback) {
+            throw $e;
+        }
+    } finally {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+    }
+});
+
+$run('app version is managed in settings and shown in the footer', static function (TestAssertions $t): void {
+    $service = (string) file_get_contents(BASE_PATH . '/app/Services/SettingService.php');
+    $seeder = (string) file_get_contents(BASE_PATH . '/database/seeders/SettingSeeder.php');
+    $migration = (string) file_get_contents(BASE_PATH . '/database/migrations/0027_managed_app_version_setting.php');
+    $controller = (string) file_get_contents(BASE_PATH . '/app/Http/Controllers/Admin/SettingsController.php');
+    $settingsView = (string) file_get_contents(BASE_PATH . '/app/Views/admin/settings/index.php');
+    $layout = (string) file_get_contents(BASE_PATH . '/app/Views/layouts/app.php');
+    $adminGuide = (string) file_get_contents(BASE_PATH . '/app/Views/guides/admin.php');
+
+    $t->contains('public const APP_VERSION_KEY', $service, 'the version setting must have one canonical key');
+    $t->contains('public static function appVersion(): string', $service, 'a single service method must resolve the displayed version');
+    $t->contains("Config::get('app.version', '0.1.0')", $service, 'the environment version must remain a fallback');
+    $t->contains('SettingService::APP_VERSION_KEY', $seeder, 'fresh installs must seed the managed version');
+
+    $t->contains('ON DUPLICATE KEY UPDATE', $migration, 'the upgrade must be safe to run on an existing installation');
+    $t->ok(
+        strpos($migration, 'setting_value = VALUES(setting_value)') === false,
+        'the upgrade must never overwrite an administrator-chosen version'
+    );
+
+    $t->contains("'general.app_version'", $controller, 'the settings controller must accept the version field');
+    $t->contains('regex:/^[A-Za-z0-9]', $controller, 'the version field must reject unsafe free-form markup');
+    $t->contains("'appVersion'    => SettingService::appVersion()", $controller, 'the settings page must receive the current version');
+    $t->contains('Version: <?= e($appVersion) ?>', $settingsView, 'the settings header must show the managed version');
+    $t->contains('maxlength="<?= $key === \'general.app_version\' ? \'64\' : \'255\' ?>"', $settingsView, 'the version input must cap length in the browser');
+    $t->contains('SettingService::appVersion()', $layout, 'the layout must read the managed version');
+    $t->contains('Version <?= e($appVersion) ?>', $layout, 'the footer must display the managed version');
+    $t->ok(strpos($layout, "config('app.version', '1.0.0')") === false, 'the footer must not read the environment directly');
+    $t->contains('Current version: <?= e(\\App\\Services\\SettingService::appVersion()) ?>', $adminGuide, 'the admin guide must show the managed version');
+
+    if (!\App\Support\Database::isConnected()) {
+        printf("      skipped: database unavailable\n");
+
+        return;
+    }
+
+    $db = \App\Support\Database::pdo();
+    $rollback = new class extends \RuntimeException {
+    };
+
+    try {
+        $db->beginTransaction();
+
+        \App\Services\SettingService::set(\App\Services\SettingService::APP_VERSION_KEY, '9.8.7-test');
+        \App\Services\SettingService::flush();
+        $t->same('9.8.7-test', \App\Services\SettingService::appVersion(), 'the saved setting must drive the displayed version');
+
+        \App\Services\SettingService::set(\App\Services\SettingService::APP_VERSION_KEY, '');
+        \App\Services\SettingService::flush();
+        $t->same(
+            trim((string) \App\Support\Config::get('app.version', '0.1.0')),
+            \App\Services\SettingService::appVersion(),
+            'an empty version must fall back to the environment value'
+        );
+
+        throw $rollback;
+    } catch (\RuntimeException $e) {
+        if ($e !== $rollback) {
+            throw $e;
+        }
+    } finally {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        \App\Services\SettingService::flush();
+    }
+});
+
 printf("\n%d group(s), %d assertion(s), %d failure(s)\n", $groups, $test->assertions, count($failures));
 
 if ($failures !== []) {

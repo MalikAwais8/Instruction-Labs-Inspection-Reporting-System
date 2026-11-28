@@ -390,6 +390,14 @@ return [
         'middleware' => ['auth', 'permission'],
         'permission' => 'audit.view',
     ],
+    [
+        'method'     => 'POST',
+        'path'       => '/admin/audit-logs/purge',
+        'name'       => 'admin.audit.purge',
+        'action'     => [AuditController::class, 'purge'],
+        'middleware' => ['auth', 'permission', 'csrf', 'reauth'],
+        'permission' => 'audit.view',
+    ],
 
     // ------------------------------------------------------------- settings
     [

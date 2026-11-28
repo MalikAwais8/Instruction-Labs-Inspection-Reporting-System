@@ -13,23 +13,26 @@ $min = (int) config('security.password_min_length', 8);
                 <form method="post" action="<?= e(route('profile.password')) ?>" novalidate>
                     <?= csrf_field() ?>
 
-                    <div class="mb-3">
-                        <label for="current_password" class="form-label">Current password</label>
-                        <input type="password" class="form-control" id="current_password" name="current_password"
-                               required autocomplete="current-password">
-                    </div>
+                    <?= \App\Support\View::partial('components.password-field', [
+                        'id'          => 'current_password',
+                        'name'        => 'current_password',
+                        'label'       => 'Current password',
+                        'autocomplete' => 'current-password',
+                    ]) ?>
 
-                    <div class="mb-3">
-                        <label for="password" class="form-label">New password</label>
-                        <input type="password" class="form-control" id="password" name="password"
-                               required minlength="<?= e((string) $min) ?>" autocomplete="new-password">
-                    </div>
+                    <?= \App\Support\View::partial('components.password-field', [
+                        'id'          => 'password',
+                        'name'        => 'password',
+                        'label'       => 'New password',
+                        'minLength'   => $min,
+                    ]) ?>
 
-                    <div class="mb-3">
-                        <label for="password_confirmation" class="form-label">Confirm new password</label>
-                        <input type="password" class="form-control" id="password_confirmation" name="password_confirmation"
-                               required minlength="<?= e((string) $min) ?>" autocomplete="new-password">
-                    </div>
+                    <?= \App\Support\View::partial('components.password-field', [
+                        'id'          => 'password_confirmation',
+                        'name'        => 'password_confirmation',
+                        'label'       => 'Confirm new password',
+                        'minLength'   => $min,
+                    ]) ?>
 
                     <button type="submit" class="btn btn-primary">Update password</button>
                     <a href="<?= e(route('profile.show')) ?>" class="btn btn-outline-secondary">Cancel</a>

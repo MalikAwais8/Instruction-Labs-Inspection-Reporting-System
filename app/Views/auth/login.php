@@ -93,7 +93,7 @@ $logoUrl = $showLogo && $logo !== '' ? route('media.logo', ['file' => $logo]) : 
                     <input type="password" class="form-control" id="password" name="password"
                            placeholder="&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;"
                            required autocomplete="current-password">
-                    <button type="button" class="toggle-pw" data-toggle-password="password" aria-label="Show password">
+                    <button type="button" class="toggle-pw" data-toggle-password="password" aria-label="Show password" aria-pressed="false" title="Show password">
                         <?= icon('eye') ?>
                     </button>
                 </div>

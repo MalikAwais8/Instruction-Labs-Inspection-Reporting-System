@@ -76,7 +76,7 @@
     <li><strong>Damage Reports:</strong> log issues with clear details/severity; track status updates according to permissions.</li>
     <li><strong>Reports:</strong> weekly summary, block-wise, lab history, executive compliance, outstanding/overdue/missed, checklist failure analysis, and damage/maintenance. Apply filters and export CSV/PDF (PDF when available). Exports include metadata and are logged.</li>
     <li><strong>Secure sharing:</strong> authenticated, expiring, revocable shares restricted to creator/authorized recipients (no public links). Share/revoke based on permissions.</li>
-    <li><strong>Inspection Register, Audit, Settings:</strong> monitor all submissions/requirements, review immutable audit events, and maintain system configuration (including guide visibility and branding) as authorized.</li>
+    <li><strong>Inspection Register, Audit, Settings:</strong> monitor all submissions/requirements, review audit events, and maintain system configuration (including guide visibility and branding) as authorized. Only system administrators can purge old audit entries.</li>
   </ul>
 </div></div>
 

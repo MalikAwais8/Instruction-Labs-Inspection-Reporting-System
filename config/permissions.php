@@ -150,7 +150,7 @@ return [
     // ----------------------------------------------------------- governance
     'audit.view' => [
         'name' => 'View audit trail', 'group' => 'governance', 'delegable' => true, 'owner_only' => false, 'system' => true,
-        'description' => 'Read the protected audit trail. Entries can never be edited or deleted.',
+        'description' => 'Read the protected audit trail. Only system administrators may purge old entries.',
     ],
     'audit.purge' => [
         'name' => 'Purge audit trail', 'group' => 'governance', 'delegable' => false, 'owner_only' => true, 'system' => true,

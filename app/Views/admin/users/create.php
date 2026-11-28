@@ -52,9 +52,14 @@ $old = old_input();
                             </select>
                         </div>
                         <div class="col-md-6">
-                            <label for="password" class="form-label">Password</label>
-                            <input type="password" class="form-control" id="password" name="password"
-                                   minlength="<?= e((string) ($passwordPolicy['min'] ?? 12)) ?>" autocomplete="new-password">
+                            <?= \App\Support\View::partial('components.password-field', [
+                                'id'        => 'password',
+                                'name'      => 'password',
+                                'label'     => 'Password',
+                                'required'  => false,
+                                'minLength' => (int) ($passwordPolicy['min'] ?? 12),
+                                'help'      => 'Leave blank to issue a temporary password.',
+                            ]) ?>
                         </div>
                         <div class="col-12">
                             <label class="form-label">Roles</label>
