@@ -5531,6 +5531,28 @@ $run('app version is managed in settings and shown in the footer', static functi
     }
 });
 
+$run('favicon is linked from every HTML head', static function (TestAssertions $t): void {
+    $icon = BASE_PATH . '/public/assets/img/favicon.ico';
+
+    $t->ok(is_file($icon), 'the favicon file must exist in public/assets/img');
+    $t->ok(is_file($icon) && filesize($icon) > 0, 'the favicon file must not be empty');
+
+    $templates = [
+        'layouts/app.php',
+        'layouts/blank.php',
+        'errors/forbidden.php',
+        'errors/generic.php',
+        'errors/not-found.php',
+        'errors/csrf.php',
+    ];
+
+    foreach ($templates as $template) {
+        $view = (string) file_get_contents(BASE_PATH . '/app/Views/' . $template);
+        $t->contains('rel="icon" type="image/x-icon"', $view, $template . ' must declare the favicon type');
+        $t->contains("asset('assets/img/favicon.ico')", $view, $template . ' must use the shared asset helper');
+    }
+});
+
 printf("\n%d group(s), %d assertion(s), %d failure(s)\n", $groups, $test->assertions, count($failures));
 
 if ($failures !== []) {
