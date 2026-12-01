@@ -55,9 +55,9 @@ $multimediaTotal = (int) ($inspection['quick_multimedia_total'] ?? 0);
                 <?php if (!empty($inspection['remarks'])): ?><div class="mt-3"><div class="text-muted small">Remarks</div><div><?= e($inspection['remarks']) ?></div></div><?php endif; ?>
                 <?php if ($canRequestReinspection): ?>
                     <div class="mt-3">
-                        <form method="post" action="<?= e(route('inspections.reinspect', ['id' => $inspection['id']])) ?>" data-confirm="Request reinspection for this requirement?" data-confirm-title="Confirm reinspection" data-confirm-label="Request reinspection">
+                        <form method="post" action="<?= e(route('inspections.reinspect', ['id' => $inspection['id']])) ?>">
                             <input type="hidden" name="_token" value="<?= e(csrf_token()) ?>">
-                            <button type="submit" class="btn btn-outline-warning btn-sm">Request Reinspection</button>
+                            <button type="submit" class="btn btn-outline-warning btn-sm" data-confirm="Request reinspection for this requirement?" data-confirm-title="Confirm reinspection" data-confirm-label="Request reinspection">Request Reinspection</button>
                         </form>
                     </div>
                 <?php elseif ($reinspectionNote !== ''): ?>

@@ -3685,6 +3685,124 @@ $run('reinspection closes with the slot catch-up window', static function (TestA
     }
 });
 
+$run('form-level confirmations submit the form instead of re-clicking it', static function (TestAssertions $t): void {
+    $js = (string) file_get_contents(BASE_PATH . '/public/assets/js/app.js');
+    $viewSource = (string) file_get_contents(BASE_PATH . '/app/Views/inspections/show.php');
+
+    $t->contains("element.tagName === 'FORM'", $js, 'confirmed form elements must be recognised');
+    $t->contains('element.requestSubmit()', $js, 'a confirmed form must be submitted explicitly');
+
+    $formTag = '';
+    if (preg_match('/<form\b[^>]*inspections\.reinspect[^>]*>/s', $viewSource, $match) === 1) {
+        $formTag = (string) $match[0];
+    }
+    $t->ok($formTag !== '', 'the reinspection form must be present');
+    $t->ok(strpos($formTag, 'data-confirm') === false, 'the reinspection form must not own the confirmation');
+
+    $buttonTag = '';
+    if (preg_match('/<button\b[^>]*>Request Reinspection<\/button>/s', $viewSource, $match) === 1) {
+        $buttonTag = (string) $match[0];
+    }
+    $t->ok($buttonTag !== '', 'the request reinspection button must be present');
+    $t->contains(
+        'data-confirm="Request reinspection for this requirement?"',
+        $buttonTag,
+        'the confirmation must belong to the submit button'
+    );
+});
+
+$run('reinspection reopens a submitted requirement inside an open window', static function (TestAssertions $t): void {
+    if (!\App\Support\Database::isConnected()) {
+        printf("      skipped: database unavailable\n");
+
+        return;
+    }
+
+    $db = \App\Support\Database::class;
+    $row = $db::fetchOne(
+        "SELECT i.id, i.requirement_id, r.status AS requirement_status, p.closes_at
+         FROM inspections i
+         JOIN inspection_periods p ON p.id = i.period_id
+         JOIN inspection_requirements r ON r.id = i.requirement_id
+         WHERE i.status = 'submitted'
+           AND r.status = 'submitted'
+           AND p.superseded_at IS NULL
+           AND p.closes_at > UTC_TIMESTAMP()
+           AND NOT EXISTS (
+               SELECT 1 FROM inspections n
+               WHERE n.requirement_id = i.requirement_id
+                 AND n.id > i.id
+                 AND n.status <> 'void'
+           )
+         ORDER BY i.id DESC LIMIT 1"
+    );
+    if ($row === null) {
+        printf("      skipped: no submitted inspection in an open window\n");
+
+        return;
+    }
+
+    $manager = $db::fetchOne(
+        "SELECT u.* FROM users u
+         JOIN user_roles ur ON ur.user_id = u.id
+         JOIN roles r ON r.id = ur.role_id
+         WHERE r.code = 'manager_it' AND u.status = 'active' AND u.deleted_at IS NULL
+         ORDER BY u.id ASC LIMIT 1"
+    );
+    if ($manager === null) {
+        printf("      skipped: no active Manager IT account\n");
+
+        return;
+    }
+
+    $container = \App\Support\Container::class;
+    $hadUser = $container::has('auth.user');
+    $previousUser = $container::get('auth.user');
+    $hadFlash = array_key_exists('_flash', $_SESSION ?? []);
+    $previousFlash = $_SESSION['_flash'] ?? null;
+    $rollback = new \RuntimeException('__reinspection_success_rollback__');
+
+    try {
+        $container::set('auth.user', \App\Services\AuthService::hydrate($manager));
+        $db::transaction(static function () use ($t, $db, $row, $rollback): void {
+            $id = (int) $row['id'];
+            $requirementId = (int) $row['requirement_id'];
+
+            $inspection = (new \App\Models\InspectionRepository())->findInspection($id);
+            $t->same(1, (int) ($inspection['reinspection_window_open'] ?? -1), 'an open slot must offer reinspection');
+
+            $controller = new \App\Http\Controllers\Inspection\InspectionController();
+            $controller->setContext(new \App\Support\Request('POST', '/inspections/' . $id . '/reinspect'), ['id' => (string) $id]);
+            $controller->requestReinspection();
+
+            $after = $db::fetchOne(
+                'SELECT status, reinspection_requested_at FROM inspection_requirements WHERE id = :id',
+                ['id' => $requirementId]
+            );
+            $t->same('reinspection_required', (string) ($after['status'] ?? ''), 'the requirement must reopen for reinspection');
+            $t->ok(!empty($after['reinspection_requested_at']), 'the reinspection request must be timestamped');
+
+            throw $rollback;
+        });
+    } catch (\RuntimeException $e) {
+        if ($e !== $rollback) {
+            throw $e;
+        }
+    } finally {
+        if ($hadUser) {
+            $container::set('auth.user', $previousUser);
+        } else {
+            $container::forget('auth.user');
+        }
+
+        if ($hadFlash) {
+            $_SESSION['_flash'] = $previousFlash;
+        } else {
+            unset($_SESSION['_flash']);
+        }
+    }
+});
+
 $run('reinspection replaces the earlier result in pass/fail statistics', static function (TestAssertions $t): void {
     if (!\App\Support\Database::isConnected()) {
         printf("      skipped: database unavailable\n");

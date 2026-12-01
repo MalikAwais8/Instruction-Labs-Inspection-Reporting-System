@@ -255,6 +255,18 @@ document.addEventListener('DOMContentLoaded', function () {
 
     function performConfirmedAction(element) {
         var form = element.form || element.closest('form');
+
+        // A confirmation can be attached directly to a form. Calling
+        // element.click() on a form does nothing, so submit it explicitly.
+        if (element.tagName === 'FORM') {
+            if (typeof element.requestSubmit === 'function') {
+                element.requestSubmit();
+            } else {
+                element.submit();
+            }
+            return;
+        }
+
         var isSubmitControl = element.tagName === 'BUTTON' || element.tagName === 'INPUT';
 
         if (form && isSubmitControl) {
