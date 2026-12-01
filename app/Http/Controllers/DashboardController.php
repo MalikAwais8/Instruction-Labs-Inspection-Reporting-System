@@ -894,20 +894,38 @@ final class DashboardController extends Controller
         ];
 
         try {
+            // Counts must use the same active-period rule as the dashboard
+            // charts and report lists. Otherwise a deleted or superseded
+            // period leaves its requirements counted on the cards while the
+            // missed/outstanding list correctly shows none.
             $stats['requirements_open'] = (int) Database::fetchValue(
-                "SELECT COUNT(*) FROM inspection_requirements
-                 WHERE status IN ('pending','overdue','reinspection_required')"
+                "SELECT COUNT(*)
+                   FROM inspection_requirements r
+                   JOIN inspection_periods p ON p.id = r.period_id
+                  WHERE p.superseded_at IS NULL
+                    AND r.status IN ('pending','overdue','reinspection_required')"
             );
             $stats['requirements_overdue'] = (int) Database::fetchValue(
-                "SELECT COUNT(*) FROM inspection_requirements WHERE status = 'overdue'"
+                "SELECT COUNT(*)
+                   FROM inspection_requirements r
+                   JOIN inspection_periods p ON p.id = r.period_id
+                  WHERE p.superseded_at IS NULL
+                    AND r.status = 'overdue'"
             );
             $stats['requirements_missed'] = (int) Database::fetchValue(
-                "SELECT COUNT(*) FROM inspection_requirements WHERE status = 'missed'"
+                "SELECT COUNT(*)
+                   FROM inspection_requirements r
+                   JOIN inspection_periods p ON p.id = r.period_id
+                  WHERE p.superseded_at IS NULL
+                    AND r.status = 'missed'"
             );
             $stats['requirements_unassigned'] = (int) Database::fetchValue(
-                "SELECT COUNT(*) FROM inspection_requirements
-                 WHERE assigned_exec_id IS NULL
-                   AND status IN ('pending','overdue','reinspection_required')"
+                "SELECT COUNT(*)
+                   FROM inspection_requirements r
+                   JOIN inspection_periods p ON p.id = r.period_id
+                  WHERE p.superseded_at IS NULL
+                    AND r.assigned_exec_id IS NULL
+                    AND r.status IN ('pending','overdue','reinspection_required')"
             );
         } catch (\Throwable $e) {
             // Keep defaults.
@@ -961,7 +979,9 @@ final class DashboardController extends Controller
                         SUM(CASE WHEN r.status = 'overdue' THEN 1 ELSE 0 END) AS overdue_count,
                         SUM(CASE WHEN r.status = 'missed' THEN 1 ELSE 0 END) AS missed_count
                  FROM inspection_requirements r
+                 INNER JOIN inspection_periods p ON p.id = r.period_id
                  INNER JOIN blocks b ON b.id = r.block_id
+                 WHERE p.superseded_at IS NULL
                  GROUP BY b.id, b.code, b.name
                  HAVING open_count > 0 OR overdue_count > 0 OR missed_count > 0
                  ORDER BY overdue_count DESC, open_count DESC, b.code ASC

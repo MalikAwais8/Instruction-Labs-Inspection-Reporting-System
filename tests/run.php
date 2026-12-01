@@ -2417,6 +2417,113 @@ $run('missed work is visible to its executive but never reopened', static functi
     }
 });
 
+$run('dashboard missed counters ignore deleted or superseded periods', static function (TestAssertions $t): void {
+    $templateId = (int) \App\Support\Database::fetchValue('SELECT template_id FROM inspection_schedules ORDER BY id LIMIT 1');
+    $lab = \App\Support\Database::fetchOne('SELECT id, block_id FROM labs ORDER BY id LIMIT 1');
+    $execId = (int) \App\Support\Database::fetchValue('SELECT id FROM users ORDER BY id LIMIT 1');
+    if ($templateId <= 0 || $lab === null || $execId <= 0) {
+        $t->ok(true, 'dashboard missed counter check skipped (no schedule template, lab or user available)');
+
+        return;
+    }
+
+    $controller = new \App\Http\Controllers\DashboardController();
+    $operation = new ReflectionMethod($controller, 'operationStats');
+    $operation->setAccessible(true);
+    $before = (array) $operation->invoke($controller);
+    $rollback = new class extends \RuntimeException {
+    };
+    $label = 'TEST dashboard missed ' . substr(md5((string) microtime(true)), 0, 8);
+
+    try {
+        \App\Support\Database::transaction(static function () use (
+            $t,
+            $rollback,
+            $operation,
+            $controller,
+            $templateId,
+            $lab,
+            $execId,
+            $label,
+            $before
+        ): void {
+            $scheduleId = \App\Support\Database::insert(
+                'INSERT INTO inspection_schedules (name, template_id, timezone, cycle_type, generation_weeks, active_from, active_to, is_active, created_at, updated_at)
+                 VALUES (:name, :template_id, \'Asia/Karachi\', \'weekly_fixed\', 1, CURDATE(), CURDATE(), 1, NOW(6), NOW(6))',
+                ['name' => 'TEST dashboard missed counters', 'template_id' => $templateId]
+            );
+            $slotId = \App\Support\Database::insert(
+                'INSERT INTO schedule_slots (schedule_id, slot_no, weekday, label, opens_at, due_at, sort_order, is_active, created_at, updated_at)
+                 VALUES (:sid, 1, 1, \'Dashboard counter slot\', \'07:30:00\', \'21:00:00\', 0, 1, NOW(6), NOW(6))',
+                ['sid' => $scheduleId]
+            );
+            $periodId = \App\Support\Database::insert(
+                'INSERT INTO inspection_periods (schedule_id, slot_id, cycle_key, period_label, opens_at, due_at, closes_at, status, created_at, updated_at)
+                 VALUES (:sid, :slot, :cycle, :label, :when, :when, :when, \'closed\', NOW(6), NOW(6))',
+                [
+                    'sid'   => $scheduleId,
+                    'slot'  => $slotId,
+                    'cycle' => 'TEST-' . substr(md5($label), 0, 12),
+                    'label' => $label,
+                    'when'  => gmdate('Y-m-d H:i:s', time() - 7200),
+                ]
+            );
+            $requirementId = \App\Support\Database::insert(
+                'INSERT INTO inspection_requirements (period_id, lab_id, block_id, assigned_exec_id, status, due_at, created_at, updated_at)
+                 VALUES (:period, :lab, :block, :exec, \'missed\', :when, NOW(6), NOW(6))',
+                [
+                    'period' => $periodId,
+                    'lab'    => (int) $lab['id'],
+                    'block'  => (int) $lab['block_id'],
+                    'exec'   => $execId,
+                    'when'   => gmdate('Y-m-d H:i:s', time() - 7200),
+                ]
+            );
+
+            $during = (array) $operation->invoke($controller);
+            $t->same(
+                (int) ($before['requirements_missed'] ?? 0) + 1,
+                (int) ($during['requirements_missed'] ?? 0),
+                'an active missed requirement must still raise the dashboard card'
+            );
+
+            $repository = new \App\Models\InspectionRepository();
+            $missedIds = array_map('intval', array_column($repository->missedRequirementsForUser($execId), 'id'));
+            $t->ok(in_array($requirementId, $missedIds, true), 'the active missed requirement must appear in the missed list');
+
+            // Deleting a period cascades, but a regenerated period is marked
+            // superseded and keeps its requirements as history. Both must be
+            // hidden from the card just as they are hidden from the missed list.
+            \App\Support\Database::execute(
+                "UPDATE inspection_periods
+                    SET superseded_at = NOW(6), superseded_reason = 'TEST dashboard counter', status = 'closed', updated_at = NOW(6)
+                  WHERE id = :id",
+                ['id' => $periodId]
+            );
+
+            $after = (array) $operation->invoke($controller);
+            $t->same(
+                (int) ($before['requirements_missed'] ?? 0),
+                (int) ($after['requirements_missed'] ?? 0),
+                'a missed requirement in a superseded period must not stay on the dashboard card'
+            );
+            $t->ok(
+                (int) ($after['requirements_missed'] ?? 0) === (int) ($before['requirements_missed'] ?? 0),
+                'the card count must match the missed list after the period is removed'
+            );
+
+            $missedIds = array_map('intval', array_column($repository->missedRequirementsForUser($execId), 'id'));
+            $t->ok(!in_array($requirementId, $missedIds, true), 'the superseded period must disappear from the missed list too');
+
+            throw $rollback;
+        });
+    } catch (\RuntimeException $e) {
+        if ($e !== $rollback) {
+            throw $e;
+        }
+    }
+});
+
 $run('dashboard analytics use the signed-in user scope', static function (TestAssertions $t): void {
     $scopes = new \App\Services\DashboardScopeService();
 
