@@ -74,6 +74,8 @@ final class SchedulingService
             &$intendedOpens,
             &$reconcileRanges
         ): int {
+            $splitService = new LabSplitService();
+
             for ($weekOffset = 0; $weekOffset < $weekCount; $weekOffset++) {
                 $weekAnchor = $anchor->modify('+' . $weekOffset . ' week');
 
@@ -179,16 +181,12 @@ final class SchedulingService
                         if (!$lab) {
                             continue;
                         }
-                        $created += Database::execute(
-                            'INSERT IGNORE INTO inspection_requirements (period_id, lab_id, block_id, assigned_exec_id, status, due_at, created_at, updated_at)
-                             VALUES (:period_id, :lab_id, :block_id, :assigned_exec_id, \'pending\', :due_at, NOW(6), NOW(6))',
-                            [
-                                'period_id'        => $periodId,
-                                'lab_id'           => (int) $sl['lab_id'],
-                                'block_id'         => (int) $lab['block_id'],
-                                'assigned_exec_id' => $sl['assigned_exec_id'] ? (int) $sl['assigned_exec_id'] : null,
-                                'due_at'           => $dueUtc,
-                            ]
+                        $created += $splitService->syncPeriodParts(
+                            $periodId,
+                            (int) $sl['lab_id'],
+                            (int) $lab['block_id'],
+                            $dueUtc,
+                            $dayDate
                         );
                     }
                 }

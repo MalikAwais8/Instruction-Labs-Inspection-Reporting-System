@@ -75,18 +75,31 @@ final class InspectionService
 
     /**
      * @param array<string,mixed> $req
-     * @return array{pc_count:int,pc_columns:int,multimedia_count:int}
+     * @return array{pc_start:int,pc_end:int,pc_count:int,pc_columns:int,multimedia_count:int}
      */
     private function quickConfig(array $req): array
     {
         $pcCount = (int) ($req['quick_pc_count'] ?? 40);
+        $labPcCount = max(1, min(200, $pcCount > 0 ? $pcCount : 40));
+        $pcStart = isset($req['pc_start']) && $req['pc_start'] !== null ? (int) $req['pc_start'] : 1;
+        $pcEnd = isset($req['pc_end']) && $req['pc_end'] !== null ? (int) $req['pc_end'] : $labPcCount;
+        $pcStart = max(1, min($labPcCount, $pcStart));
+        $pcEnd = max($pcStart, min($labPcCount, $pcEnd));
+
         $columns = (int) ($req['quick_pc_columns'] ?? 4);
         // Missing values keep the one-unit default; an explicit zero means the
         // lab genuinely has no multimedia to check.
         $multimediaCount = (int) ($req['quick_multimedia_count'] ?? 1);
+        if ($pcStart > 1) {
+            // Multimedia is shared lab equipment and belongs to the part that
+            // starts at PC 1, never to every executive's PC share.
+            $multimediaCount = 0;
+        }
 
         return [
-            'pc_count'        => max(1, min(200, $pcCount > 0 ? $pcCount : 40)),
+            'pc_start'        => $pcStart,
+            'pc_end'          => $pcEnd,
+            'pc_count'        => $pcEnd - $pcStart + 1,
             'pc_columns'      => max(1, min(10, $columns > 0 ? $columns : 4)),
             'multimedia_count'=> max(0, min(20, $multimediaCount >= 0 ? $multimediaCount : 1)),
         ];
@@ -408,7 +421,7 @@ final class InspectionService
         $multimediaOk = $quick['multimedia_ok'] ?? [];
         $multimediaNotes = $quick['multimedia_note'] ?? [];
 
-        for ($no = 1; $no <= $config['pc_count']; $no++) {
+        for ($no = $config['pc_start']; $no <= $config['pc_end']; $no++) {
             $ok = !empty($pcOk[$no]) && (string) $pcOk[$no] !== '0';
             $powered = !empty($pcPower[$no]) && (string) $pcPower[$no] !== '0';
             if (!$ok || !$powered) {

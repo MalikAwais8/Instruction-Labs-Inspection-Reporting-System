@@ -6,6 +6,7 @@
  * @var array<string,mixed>|null $replacement
  * @var bool $is_superseded
  * @var bool $can_request_reinspection
+ * @var array<int,array{id:int,name:string,role:string,pc_start:int|null,pc_end:int|null}> $reinspection_candidates
  * @var string|null $reinspection_note
  */
 $isQuick = ($inspection['mode'] ?? 'detailed') === 'quick';
@@ -13,6 +14,7 @@ $quickAssets = $quick_assets ?? [];
 $replacement = $replacement ?? null;
 $isSuperseded = (bool) ($is_superseded ?? (($inspection['status'] ?? '') === 'superseded' || $replacement !== null));
 $canRequestReinspection = (bool) ($can_request_reinspection ?? false);
+$reinspectionCandidates = $reinspection_candidates ?? [];
 $reinspectionNote = (string) ($reinspection_note ?? '');
 $pcFaults = array_values(array_filter($quickAssets, static fn ($a) => ($a['asset_type'] ?? '') === 'pc'));
 $multimediaFaults = array_values(array_filter($quickAssets, static fn ($a) => ($a['asset_type'] ?? '') === 'multimedia'));
@@ -57,6 +59,36 @@ $multimediaTotal = (int) ($inspection['quick_multimedia_total'] ?? 0);
                     <div class="mt-3">
                         <form method="post" action="<?= e(route('inspections.reinspect', ['id' => $inspection['id']])) ?>">
                             <input type="hidden" name="_token" value="<?= e(csrf_token()) ?>">
+                            <?php if (count($reinspectionCandidates) > 1): ?>
+                                <div class="mb-2">
+                                    <label for="reinspection_target" class="form-label small mb-1">Reopen this requirement for</label>
+                                    <select class="form-select form-select-sm" id="reinspection_target" name="target_user_id" required>
+                                        <option value="">Choose an active executive…</option>
+                                        <?php foreach ($reinspectionCandidates as $candidate): ?>
+                                            <option value="<?= e((string) $candidate['id']) ?>">
+                                                <?= e($candidate['name']) ?> — <?= e($candidate['role']) ?><?php
+                                                if ($candidate['pc_start'] !== null && $candidate['pc_end'] !== null) {
+                                                    echo ' (PCs ' . (int) $candidate['pc_start'] . '–' . (int) $candidate['pc_end'] . ')';
+                                                }
+                                                ?>
+                                            </option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                    <div class="form-text">
+                                        Both the previous inspector and the current lab assignee are active but different.
+                                    </div>
+                                </div>
+                            <?php elseif (count($reinspectionCandidates) === 1): ?>
+                                <div class="form-text mb-2">
+                                    This reinspection will reopen for
+                                    <span class="fw-semibold"><?= e($reinspectionCandidates[0]['name']) ?></span>
+                                    (<?= e($reinspectionCandidates[0]['role']) ?><?php
+                                    if ($reinspectionCandidates[0]['pc_start'] !== null && $reinspectionCandidates[0]['pc_end'] !== null) {
+                                        echo ', PCs ' . (int) $reinspectionCandidates[0]['pc_start'] . '–' . (int) $reinspectionCandidates[0]['pc_end'];
+                                    }
+                                    ?>).
+                                </div>
+                            <?php endif; ?>
                             <button type="submit" class="btn btn-outline-warning btn-sm" data-confirm="Request reinspection for this requirement?" data-confirm-title="Confirm reinspection" data-confirm-label="Request reinspection">Request Reinspection</button>
                         </form>
                     </div>

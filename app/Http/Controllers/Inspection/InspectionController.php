@@ -11,6 +11,7 @@ use App\Models\LabRepository;
 use App\Models\UserRepository;
 use App\Services\AuditService;
 use App\Services\InspectionService;
+use App\Services\ReinspectionService;
 use App\Services\ReportScopeService;
 use App\Services\SchedulingService;
 use App\Services\UserVisibilityService;
@@ -181,6 +182,15 @@ final class InspectionController extends Controller
             && $windowOpen;
 
         $reinspectionNote = null;
+        $reinspectionCandidates = [];
+        if ($canRequestReinspection) {
+            $reinspectionCandidates = (new ReinspectionService())->candidates($inspection);
+            if ($reinspectionCandidates === []) {
+                $canRequestReinspection = false;
+                $reinspectionNote = 'No active executive is available to receive a reinspection for this requirement.';
+            }
+        }
+
         if ($this->can('inspections.reinspect') && !$isSuperseded && (string) ($inspection['status'] ?? '') === 'submitted') {
             if ($requirementStatus !== '') {
                 if ($requirementStatus !== 'submitted') {
@@ -202,6 +212,7 @@ final class InspectionController extends Controller
             'replacement'                 => $replacement,
             'is_superseded'               => $isSuperseded,
             'can_request_reinspection'    => $canRequestReinspection,
+            'reinspection_candidates'     => $reinspectionCandidates,
             'reinspection_note'           => $reinspectionNote,
         ]);
     }
@@ -358,12 +369,24 @@ final class InspectionController extends Controller
             return $this->redirect('inspections.show', ['id' => $id]);
         }
 
+        $resolution = (new ReinspectionService())->resolveTarget(
+            $inspection,
+            (int) $this->post('target_user_id', 0)
+        );
+        if ($resolution['error'] !== null) {
+            Session::flash('error', $resolution['error']);
+
+            return $this->redirect('inspections.show', ['id' => $id]);
+        }
+        $targetExecId = (int) ($resolution['target_id'] ?? 0);
+
         try {
             $updated = Database::execute(
                 "UPDATE inspection_requirements r
                   JOIN inspections i ON i.requirement_id = r.id
                   JOIN inspection_periods p ON p.id = i.period_id
                  SET r.status = 'reinspection_required',
+                     r.assigned_exec_id = :target_exec_id,
                      r.reinspection_requested_by = :uid,
                      r.reinspection_requested_at = NOW(6),
                      r.updated_at = NOW(6)
@@ -377,6 +400,7 @@ final class InspectionController extends Controller
                     'rid'           => $requirementId,
                     'inspection_id' => $id,
                     'uid'           => (int) ($this->user()['id'] ?? 0),
+                    'target_exec_id'=> $targetExecId,
                 ]
             );
             if ($updated !== 1) {
@@ -390,7 +414,7 @@ final class InspectionController extends Controller
                 'inspection',
                 (string) $id,
                 'Reinspection requested for ' . (string) ($inspection['reference_number'] ?? $id),
-                ['requirement_id' => $requirementId],
+                ['requirement_id' => $requirementId, 'target_exec_id' => $targetExecId],
                 'info'
             );
             Session::flash('success', 'Reinspection requested for this requirement.');

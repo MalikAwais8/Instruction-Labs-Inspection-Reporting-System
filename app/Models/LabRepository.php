@@ -45,6 +45,7 @@ final class LabRepository
     {
         return Database::fetchAll(
             'SELECT l.id, l.block_id, l.code, l.name, l.room_no, l.floor,
+                    l.inspection_mode, l.quick_pc_count, l.quick_pc_columns, l.quick_multimedia_count,
                     b.name AS block_name, b.code AS block_code
              FROM labs l
              JOIN blocks b ON b.id = l.block_id

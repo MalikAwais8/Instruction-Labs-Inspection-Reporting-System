@@ -57,7 +57,10 @@
         of <?= e((string) $paginator->total()) ?> assignments
     </p>
     <?php if (can('assignments.manage')): ?>
-        <a href="<?= e(route('admin.assignments.create')) ?>" class="btn btn-sm btn-primary"><?= icon('plus') ?> Create assignment</a>
+        <div class="d-flex flex-wrap gap-2">
+            <a href="<?= e(route('admin.assignments.split')) ?>" class="btn btn-sm btn-outline-primary"><?= icon('desktop') ?> Split large lab</a>
+            <a href="<?= e(route('admin.assignments.create')) ?>" class="btn btn-sm btn-primary"><?= icon('plus') ?> Create assignment</a>
+        </div>
     <?php endif; ?>
 </div>
 
@@ -84,6 +87,9 @@
                 $scope = $row['assignment_type'] === 'block'
                     ? trim((string) ($row['block_code'] ?? '')) . ' — ' . trim((string) ($row['block_name'] ?? ''))
                     : trim((string) ($row['lab_code'] ?? '')) . ' — ' . trim((string) ($row['lab_name'] ?? ''));
+                if (($row['pc_start'] ?? null) !== null && ($row['pc_end'] ?? null) !== null) {
+                    $scope .= ' · PCs ' . (int) $row['pc_start'] . '–' . (int) $row['pc_end'];
+                }
                 $effective = (string) $row['effective_from'] . ' → ' . (($row['effective_to'] ?? '') !== '' ? (string) $row['effective_to'] : 'open');
                 ?>
                 <tr>

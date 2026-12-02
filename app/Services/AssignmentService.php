@@ -330,7 +330,8 @@ final class AssignmentService
         // inspections are historical facts and missed windows are never
         // reopened by a later assignment change.
         $rows = Database::fetchAll(
-            'SELECT r.id, r.assigned_exec_id, r.lab_id, p.id AS period_id, p.opens_at, s.timezone
+            'SELECT r.id, r.assignment_id, r.assigned_exec_id, r.pc_start, r.pc_end, r.lab_id,
+                    p.id AS period_id, p.opens_at, s.timezone
                FROM inspection_requirements r
                JOIN inspection_periods p ON p.id = r.period_id
                JOIN inspection_schedules s ON s.id = p.schedule_id
@@ -342,28 +343,47 @@ final class AssignmentService
             $params
         );
 
-        $executiveCache = [];
+        if ($rows === []) {
+            return 0;
+        }
+
+        $before = [];
+        foreach ($rows as $row) {
+            $before[(int) $row['id']] = $row;
+        }
+
+        // LabSplitService is the single source of truth for open PC parts. Its
+        // UPDATE inspection_requirements pass adopts legacy whole-lab rows into
+        // the correct range, creates missing shares after a split, and keeps
+        // submitted rows untouched.
+        (new LabSplitService($this->assignments))->syncOpenRequirementsForLab($labIds, true);
+
+        $afterRows = Database::fetchAll(
+            'SELECT id, assignment_id, assigned_exec_id, lab_id
+               FROM inspection_requirements
+              WHERE id IN (' . implode(', ', array_keys($before)) . ')',
+            []
+        );
+        $after = [];
+        foreach ($afterRows as $row) {
+            $after[(int) $row['id']] = $row;
+        }
+
         $nameCache = [];
         $actorName = $actorId !== null ? $this->userName($actorId, $nameCache) : 'System';
         $assignmentId = (int) ($assignment['id'] ?? 0);
         $updated = 0;
 
-        foreach ($rows as $row) {
-            $labId = (int) ($row['lab_id'] ?? 0);
-            $date = self::localDate((string) ($row['opens_at'] ?? ''), (string) ($row['timezone'] ?? ''));
+        foreach ($before as $requirementId => $row) {
             $current = $row['assigned_exec_id'] === null ? null : (int) $row['assigned_exec_id'];
-            $target = $this->resolveExecutive($labId, $date, $executiveCache);
+            $newRow = $after[$requirementId] ?? null;
+            $target = $newRow !== null && $newRow['assigned_exec_id'] !== null
+                ? (int) $newRow['assigned_exec_id']
+                : null;
 
             if ($current === $target) {
                 continue;
             }
-
-            Database::execute(
-                'UPDATE inspection_requirements
-                    SET assigned_exec_id = :exec_id, updated_at = NOW(6)
-                  WHERE id = :id',
-                ['exec_id' => $target, 'id' => (int) $row['id']]
-            );
 
             Database::execute(
                 'INSERT INTO inspection_requirement_reassignments
@@ -375,9 +395,9 @@ final class AssignmentService
                      :previous_exec_id, :previous_exec_name, :new_exec_id, :new_exec_name,
                      :actor_id, :actor_name, :reason, NOW(6))',
                 [
-                    'requirement_id'     => (int) $row['id'],
+                    'requirement_id'     => $requirementId,
                     'period_id'          => (int) ($row['period_id'] ?? 0),
-                    'lab_id'             => $labId,
+                    'lab_id'             => (int) ($row['lab_id'] ?? 0),
                     'assignment_id'      => $assignmentId > 0 ? $assignmentId : null,
                     'event'              => $event,
                     'previous_exec_id'   => $current,

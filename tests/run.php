@@ -5778,6 +5778,612 @@ $run('favicon is linked from every HTML head', static function (TestAssertions $
     }
 });
 
+$run('migration 0028 installs split lab assignment support', static function (TestAssertions $t): void {
+    $migration = (string) file_get_contents(BASE_PATH . '/database/migrations/0028_split_lab_assignments.php');
+    $t->same(1, substr_count($migration, 'function down'), 'the split-lab migration must implement exactly one down method');
+    $t->contains('ADD COLUMN pc_start INT NULL AFTER lab_id', $migration, 'lab assignments must gain an explicit PC range');
+    $t->contains('uq_requirements_period_lab_assignment', $migration, 'requirements must be unique per period, lab and assignment part');
+    $t->contains('fk_requirements_assignment', $migration, 'requirements must keep a safe link to their assignment part');
+    $t->contains('LabSplitService::SETTING_KEY', $migration, 'the configurable split threshold must be installed');
+    $t->contains("DROP INDEX uq_requirements_period_lab", $migration, 'the old one-requirement-per-lab key must be replaced');
+
+    if (!\App\Support\Database::isConnected()) {
+        printf("      skipped: database unavailable\n");
+
+        return;
+    }
+
+    $columns = static function (string $table): array {
+        $names = [];
+        foreach (\App\Support\Database::fetchAll('SHOW COLUMNS FROM ' . $table) as $column) {
+            $names[] = (string) ($column['Field'] ?? '');
+        }
+
+        return $names;
+    };
+
+    foreach (['pc_start', 'pc_end'] as $column) {
+        $t->ok(in_array($column, $columns('user_assignments'), true), 'user_assignments must expose ' . $column);
+        $t->ok(in_array($column, $columns('inspection_requirements'), true), 'inspection_requirements must expose ' . $column);
+    }
+    $t->ok(in_array('assignment_id', $columns('inspection_requirements'), true), 'inspection_requirements must expose assignment_id');
+
+    $indexNames = array_map(
+        static fn (array $index): string => (string) ($index['Key_name'] ?? ''),
+        \App\Support\Database::fetchAll('SHOW INDEX FROM inspection_requirements')
+    );
+    $t->ok(in_array('uq_requirements_period_lab_assignment', $indexNames, true), 'the assignment-aware unique key must exist');
+    $t->ok(!in_array('uq_requirements_period_lab', $indexNames, true), 'the old whole-lab unique key must be gone');
+
+    $setting = \App\Support\Database::fetchOne(
+        'SELECT setting_value, value_type FROM system_settings WHERE setting_key = :key',
+        ['key' => \App\Services\LabSplitService::SETTING_KEY]
+    );
+    $t->ok($setting !== null, 'the split threshold setting must be installed');
+    $t->same('int', (string) ($setting['value_type'] ?? ''), 'the split threshold must be stored as an integer');
+    $threshold = (int) ($setting['setting_value'] ?? 0);
+    $t->ok($threshold >= 1 && $threshold <= \App\Services\LabSplitService::MAX_PCS, 'the split threshold must stay within 1..200 PCs');
+});
+
+$run('split lab ranges must cover every PC exactly once', static function (TestAssertions $t): void {
+    $service = new \App\Services\LabSplitService();
+    $hasMessage = static function (array $errors, string $needle): bool {
+        foreach ($errors as $error) {
+            if (strpos($error, $needle) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    $valid = [
+        ['user_id' => 5, 'pc_start' => 1, 'pc_end' => 40],
+        ['user_id' => 9, 'pc_start' => 41, 'pc_end' => 112],
+    ];
+    $t->same([], $service->validateSplitRows($valid, 112), 'two consecutive ranges must cover a 112-PC lab');
+
+    $gap = $service->validateSplitRows([
+        ['user_id' => 5, 'pc_start' => 1, 'pc_end' => 40],
+        ['user_id' => 9, 'pc_start' => 42, 'pc_end' => 112],
+    ], 112);
+    $t->ok($hasMessage($gap, 'PC 41 is not included'), 'a gap must be reported by the missing PC number');
+
+    $overlap = $service->validateSplitRows([
+        ['user_id' => 5, 'pc_start' => 1, 'pc_end' => 60],
+        ['user_id' => 9, 'pc_start' => 50, 'pc_end' => 112],
+    ], 112);
+    $t->ok($hasMessage($overlap, 'PC ranges overlap'), 'overlapping ranges must be rejected');
+
+    $short = $service->validateSplitRows([
+        ['user_id' => 5, 'pc_start' => 1, 'pc_end' => 112],
+    ], 112);
+    $t->ok($hasMessage($short, 'at least two executives'), 'a split needs more than one executive');
+
+    $duplicate = $service->validateSplitRows([
+        ['user_id' => 5, 'pc_start' => 1, 'pc_end' => 50],
+        ['user_id' => 5, 'pc_start' => 51, 'pc_end' => 112],
+    ], 112);
+    $t->ok($hasMessage($duplicate, 'only once'), 'one executive must not own two parts of the same split');
+
+    $outside = $service->validateSplitRows([
+        ['user_id' => 5, 'pc_start' => 1, 'pc_end' => 40],
+        ['user_id' => 9, 'pc_start' => 41, 'pc_end' => 150],
+    ], 112);
+    $t->ok($hasMessage($outside, 'between 1 and 112'), 'ranges must stay inside the lab PC count');
+
+    $t->same([1, 112], $service->normalizeAssignmentRange(['pc_start' => null, 'pc_end' => null], 112), 'legacy rows must keep representing the whole lab');
+
+    $key = \App\Services\LabSplitService::SETTING_KEY;
+    $original = \App\Support\Database::isConnected()
+        ? \App\Support\Database::fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = :key', ['key' => $key])
+        : null;
+
+    try {
+        if ($original !== null) {
+            \App\Support\Database::execute(
+                'UPDATE system_settings SET setting_value = :value WHERE setting_key = :key',
+                ['value' => '100', 'key' => $key]
+            );
+            \App\Services\SettingService::flush();
+        }
+
+        $threshold = $service->threshold();
+        $t->same(100, $threshold, 'the configured threshold must be read by the split service');
+        $t->ok($service->supportsSplit(['inspection_mode' => 'quick', 'quick_pc_count' => 101]), 'a quick lab above the threshold must be split-eligible');
+        $t->ok(!$service->supportsSplit(['inspection_mode' => 'quick', 'quick_pc_count' => 100]), 'a quick lab at the threshold must stay whole');
+        $t->ok(!$service->supportsSplit(['inspection_mode' => 'detailed', 'quick_pc_count' => 112]), 'detailed labs must never be split');
+        $t->same(200, $service->labPcCount(['quick_pc_count' => 999]), 'the PC count must be capped at the supported maximum');
+        $t->same(40, $service->labPcCount(['quick_pc_count' => 0]), 'a missing PC count must fall back to the quick-mode default');
+    } finally {
+        if ($original !== null) {
+            \App\Support\Database::execute(
+                'UPDATE system_settings SET setting_value = :value WHERE setting_key = :key',
+                ['value' => (string) ($original['setting_value'] ?? \App\Services\LabSplitService::DEFAULT_THRESHOLD), 'key' => $key]
+            );
+            \App\Services\SettingService::flush();
+        }
+    }
+});
+
+$run('large quick labs can be split from the assignments screen', static function (TestAssertions $t): void {
+    $routes = require BASE_PATH . '/routes/web.php';
+    $findRoute = static function (array $routes, string $name): ?array {
+        foreach ($routes as $route) {
+            if (($route['name'] ?? '') === $name) {
+                return $route;
+            }
+        }
+
+        return null;
+    };
+
+    $formRoute = $findRoute($routes, 'admin.assignments.split');
+    $storeRoute = $findRoute($routes, 'admin.assignments.split.store');
+    $t->ok($formRoute !== null, 'the split assignment form route must be registered');
+    $t->ok($storeRoute !== null, 'the split assignment submit route must be registered');
+    $t->same('GET', (string) ($formRoute['method'] ?? ''), 'the split form must use GET');
+    $t->same('POST', (string) ($storeRoute['method'] ?? ''), 'the split form must submit with POST');
+    $t->same('/admin/assignments/split', (string) ($formRoute['path'] ?? ''), 'the split form must live under assignments');
+    $t->same('splitForm', (string) ($formRoute['action'][1] ?? ''), 'the split form must reach the split controller action');
+    $t->same('splitStore', (string) ($storeRoute['action'][1] ?? ''), 'the split submit must reach the split controller action');
+
+    $controller = (string) file_get_contents(BASE_PATH . '/app/Http/Controllers/Admin/AssignmentController.php');
+    $t->contains('public function splitForm()', $controller, 'the controller must render an eligible-lab split form');
+    $t->contains('public function splitStore()', $controller, 'the controller must persist a split assignment');
+    $t->contains('validateSplitRows(', $controller, 'the controller must validate complete PC coverage');
+    $t->contains('activeLabRowsForRange(', $controller, 'the split must replace overlapping active lab rows');
+    $t->contains('afterBulkCreate(', $controller, 'the split must propagate to open requirements');
+    $t->contains('assignments.split', $controller, 'the split must be recorded in the audit log');
+
+    $view = (string) file_get_contents(BASE_PATH . '/app/Views/admin/assignments/split.php');
+    $t->contains("\$candidate['block_code']", $controller, 'the split form must load the lab block label');
+    $t->contains('use ($users, $pcCount)', $view, 'the split row template must receive the lab PC count');
+    $t->contains('name="rows[][user_id]"', $view, 'each split row must choose an executive');
+    $t->contains('name="rows[][pc_start]"', $view, 'each split row must record its start PC');
+    $t->contains('name="rows[][pc_end]"', $view, 'each split row must record its end PC');
+    $t->contains('split-row-template', $view, 'the split form must support adding more executives');
+    $t->contains("route('admin.assignments.split.store')", $view, 'the split form must post to the split route');
+    $t->contains('csrf_field()', $view, 'the split form must carry a CSRF token');
+
+    $index = (string) file_get_contents(BASE_PATH . '/app/Views/admin/assignments/index.php');
+    $t->contains("route('admin.assignments.split')", $index, 'the register must link to the split form');
+    $t->contains('Split large lab', $index, 'the register must label the split action');
+
+    $form = (string) file_get_contents(BASE_PATH . '/app/Views/admin/assignments/_form.php');
+    $t->contains('name="pc_start"', $form, 'editing a split part must expose its start PC');
+    $t->contains('name="pc_end"', $form, 'editing a split part must expose its end PC');
+
+    $scheduling = (string) file_get_contents(BASE_PATH . '/app/Services/SchedulingService.php');
+    $t->contains('LabSplitService', $scheduling, 'generation must use the shared split service');
+    $t->contains('syncPeriodParts(', $scheduling, 'generation must create one requirement per PC part');
+});
+
+$run('quick inspections only cover their PC share', static function (TestAssertions $t): void {
+    $service = new \App\Services\InspectionService();
+    $method = new \ReflectionMethod($service, 'quickConfig');
+
+    $first = $method->invoke($service, [
+        'quick_pc_count' => 112, 'quick_pc_columns' => 5, 'quick_multimedia_count' => 3,
+        'pc_start' => 1, 'pc_end' => 56,
+    ]);
+    $t->same(
+        ['pc_start' => 1, 'pc_end' => 56, 'pc_count' => 56, 'pc_columns' => 5, 'multimedia_count' => 3],
+        $first,
+        'the part starting at PC 1 must own its share and the multimedia equipment'
+    );
+
+    $second = $method->invoke($service, [
+        'quick_pc_count' => 112, 'quick_pc_columns' => 5, 'quick_multimedia_count' => 3,
+        'pc_start' => 57, 'pc_end' => 112,
+    ]);
+    $t->same(57, (int) $second['pc_start'], 'the later part must start at its own first PC');
+    $t->same(112, (int) $second['pc_end'], 'the later part must end at its own last PC');
+    $t->same(56, (int) $second['pc_count'], 'the later part must count only its own PCs');
+    $t->same(0, (int) $second['multimedia_count'], 'multimedia must never be duplicated on a later part');
+
+    $legacy = $method->invoke($service, [
+        'quick_pc_count' => 112, 'quick_pc_columns' => 4, 'quick_multimedia_count' => 2,
+    ]);
+    $t->same(1, (int) $legacy['pc_start'], 'a legacy requirement must still start at PC 1');
+    $t->same(112, (int) $legacy['pc_end'], 'a legacy requirement must still cover the whole lab');
+    $t->same(2, (int) $legacy['multimedia_count'], 'a legacy requirement must keep its multimedia count');
+
+    $zero = $method->invoke($service, [
+        'quick_pc_count' => 112, 'quick_pc_columns' => 4, 'quick_multimedia_count' => 0,
+        'pc_start' => 1, 'pc_end' => 112,
+    ]);
+    $t->same(0, (int) $zero['multimedia_count'], 'an explicit zero multimedia count must survive the config');
+
+    $source = (string) file_get_contents(BASE_PATH . '/app/Services/InspectionService.php');
+    $t->contains("for (\$no = \$config['pc_start']; \$no <= \$config['pc_end']; \$no++)", $source, 'quick submission must loop only over the requirement PC range');
+    $t->contains("for (\$no = 1; \$no <= \$config['multimedia_count']; \$no++)", $source, 'multimedia must remain numbered from one on the owning part');
+
+    $form = (string) file_get_contents(BASE_PATH . '/app/Views/inspections/quick_form.php');
+    $t->contains('if ($multimediaCount > 0)', $form, 'the quick form must hide multimedia when this part owns none');
+    $t->contains('data-quick-all-multimedia', $form, 'quick multimedia controls must keep their bulk selector');
+});
+
+$run('split lab requirements follow each PC range and keep submitted work', static function (TestAssertions $t): void {
+    if (!\App\Support\Database::isConnected()) {
+        printf("      skipped: database unavailable\n");
+
+        return;
+    }
+
+    $template = \App\Support\Database::fetchOne('SELECT id, version, name FROM checklist_templates ORDER BY id LIMIT 1');
+    $users = \App\Support\Database::fetchAll(
+        "SELECT id FROM users WHERE status = 'active' AND deleted_at IS NULL ORDER BY id ASC LIMIT 3"
+    );
+    if ($template === null || count($users) < 3) {
+        printf("      skipped: split integration needs one template and three active users\n");
+
+        return;
+    }
+
+    $userA = (int) $users[0]['id'];
+    $userB = (int) $users[1]['id'];
+    $userC = (int) $users[2]['id'];
+    $db = \App\Support\Database::pdo();
+    $rollback = new class extends \RuntimeException {
+    };
+    $token = substr(md5((string) microtime(true)), 0, 8);
+    $today = \App\Support\Clock::nowLocal()->format('Y-m-d');
+    $due = gmdate('Y-m-d H:i:s', strtotime('+7 days'));
+
+    try {
+        $db->beginTransaction();
+
+        $blockId = \App\Support\Database::insert(
+            'INSERT INTO blocks (code, name, is_active, sort_order, created_at, updated_at)
+             VALUES (:code, :name, 1, 0, NOW(6), NOW(6))',
+            ['code' => 'SPB-' . $token, 'name' => 'TEST split block ' . $token]
+        );
+        $labId = \App\Support\Database::insert(
+            'INSERT INTO labs (block_id, code, name, inspection_mode, quick_pc_count, quick_pc_columns,
+                quick_multimedia_count, is_active, requires_inspection, sort_order, created_at, updated_at)
+             VALUES (:block, :code, :name, \'quick\', 100, 4, 2, 1, 1, 0, NOW(6), NOW(6))',
+            ['block' => $blockId, 'code' => 'SPL-' . $token, 'name' => 'TEST split lab']
+        );
+        $scheduleId = \App\Support\Database::insert(
+            'INSERT INTO inspection_schedules (name, template_id, timezone, cycle_type, generation_weeks, active_from, is_active, created_at, updated_at)
+             VALUES (:name, :template, \'Asia/Karachi\', \'weekly_fixed\', 1, :today, 1, NOW(6), NOW(6))',
+            ['name' => 'TEST split schedule ' . $token, 'template' => (int) $template['id'], 'today' => $today]
+        );
+        $slotId = \App\Support\Database::insert(
+            'INSERT INTO schedule_slots (schedule_id, slot_no, weekday, label, opens_at, due_at, sort_order, is_active, created_at, updated_at)
+             VALUES (:schedule, 1, 1, \'Split slot\', \'07:30:00\', \'16:00:00\', 0, 1, NOW(6), NOW(6))',
+            ['schedule' => $scheduleId]
+        );
+        $periodId = \App\Support\Database::insert(
+            'INSERT INTO inspection_periods (schedule_id, slot_id, cycle_key, period_label, opens_at, due_at, closes_at, status, created_at, updated_at)
+             VALUES (:schedule, :slot, :cycle, :label, NOW(6), :due, DATE_ADD(NOW(6), INTERVAL 9 DAY), \'open\', NOW(6), NOW(6))',
+            [
+                'schedule' => $scheduleId,
+                'slot'     => $slotId,
+                'cycle'    => 'SP-' . substr($token, 0, 6),
+                'label'    => 'TEST split window ' . $token,
+                'due'      => $due,
+            ]
+        );
+
+        $assignments = new \App\Models\AssignmentRepository();
+        $partOne = $assignments->create([
+            'user_id'         => $userA,
+            'assignment_type' => 'lab',
+            'lab_id'          => $labId,
+            'pc_start'        => 1,
+            'pc_end'          => 40,
+            'effective_from'  => $today,
+            'effective_to'    => null,
+            'is_active'       => 1,
+        ]);
+        $partTwo = $assignments->create([
+            'user_id'         => $userB,
+            'assignment_type' => 'lab',
+            'lab_id'          => $labId,
+            'pc_start'        => 41,
+            'pc_end'          => 100,
+            'effective_from'  => $today,
+            'effective_to'    => null,
+            'is_active'       => 1,
+        ]);
+
+        $service = new \App\Services\LabSplitService($assignments);
+        $created = $service->syncPeriodParts($periodId, $labId, $blockId, $due, $today);
+        $t->same(2, $created, 'generation must create one requirement for each PC part');
+
+        $rows = \App\Support\Database::fetchAll(
+            'SELECT id, assignment_id, assigned_exec_id, pc_start, pc_end, status
+               FROM inspection_requirements
+              WHERE period_id = :period AND lab_id = :lab
+              ORDER BY pc_start ASC',
+            ['period' => $periodId, 'lab' => $labId]
+        );
+        $t->same(2, count($rows), 'a split lab must hold exactly two requirement shares');
+        if (count($rows) === 2) {
+            $t->same(1, (int) $rows[0]['pc_start'], 'the first requirement must start at PC 1');
+            $t->same(40, (int) $rows[0]['pc_end'], 'the first requirement must end at the split boundary');
+            $t->same($partOne, (int) $rows[0]['assignment_id'], 'the first requirement must link to the first assignment');
+            $t->same($userA, (int) $rows[0]['assigned_exec_id'], 'the first requirement must belong to the first executive');
+            $t->same(41, (int) $rows[1]['pc_start'], 'the second requirement must continue with no gap');
+            $t->same(100, (int) $rows[1]['pc_end'], 'the second requirement must cover the rest of the lab');
+            $t->same($partTwo, (int) $rows[1]['assignment_id'], 'the second requirement must link to the second assignment');
+            $t->same($userB, (int) $rows[1]['assigned_exec_id'], 'the second requirement must belong to the second executive');
+        }
+
+        $service->syncPeriodParts($periodId, $labId, $blockId, $due, $today);
+        $count = (int) \App\Support\Database::fetchValue(
+            'SELECT COUNT(*) FROM inspection_requirements WHERE period_id = :period AND lab_id = :lab',
+            ['period' => $periodId, 'lab' => $labId]
+        );
+        $t->same(2, $count, 'resyncing the same split must not duplicate requirements');
+
+        $submittedId = (int) ($rows[1]['id'] ?? 0);
+        \App\Support\Database::execute(
+            "UPDATE inspection_requirements SET status = 'submitted', assigned_exec_id = :user WHERE id = :id",
+            ['user' => $userB, 'id' => $submittedId]
+        );
+        $assignments->update($partTwo, ['user_id' => $userC]);
+        $service->syncPeriodParts($periodId, $labId, $blockId, $due, $today);
+        $submitted = \App\Support\Database::fetchOne(
+            'SELECT assigned_exec_id, assignment_id, pc_start, pc_end FROM inspection_requirements WHERE id = :id',
+            ['id' => $submittedId]
+        );
+        $t->same($userB, (int) ($submitted['assigned_exec_id'] ?? 0), 'submitted work must keep its original executive');
+        $t->same($partTwo, (int) ($submitted['assignment_id'] ?? 0), 'submitted work must keep its PC part link');
+
+        $assignments->update($partOne, ['user_id' => $userB]);
+        $service->syncPeriodParts($periodId, $labId, $blockId, $due, $today);
+        $open = \App\Support\Database::fetchOne(
+            'SELECT assigned_exec_id, assignment_id, pc_start, pc_end FROM inspection_requirements WHERE id = :id',
+            ['id' => (int) ($rows[0]['id'] ?? 0)]
+        );
+        $t->same($userB, (int) ($open['assigned_exec_id'] ?? 0), 'open work must follow the edited PC-part owner');
+        $t->same($partOne, (int) ($open['assignment_id'] ?? 0), 'open work must stay on its own assignment part');
+        $t->same(1, (int) ($open['pc_start'] ?? 0), 'open work must keep its PC start');
+        $t->same(40, (int) ($open['pc_end'] ?? 0), 'open work must keep its PC end');
+
+        // A requirement generated before the split but still inside its open
+        // window must follow the assignment rules active today, not the rules
+        // that applied when its period was generated.
+        $pastSlotId = \App\Support\Database::insert(
+            'INSERT INTO schedule_slots (schedule_id, slot_no, weekday, label, opens_at, due_at, sort_order, is_active, created_at, updated_at)
+             VALUES (:schedule, 2, 2, \'Past slot\', \'07:30:00\', \'16:00:00\', 1, 1, NOW(6), NOW(6))',
+            ['schedule' => $scheduleId]
+        );
+        $pastPeriodId = \App\Support\Database::insert(
+            'INSERT INTO inspection_periods (schedule_id, slot_id, cycle_key, period_label, opens_at, due_at, closes_at, status, created_at, updated_at)
+             VALUES (:schedule, :slot, :cycle, :label, DATE_SUB(NOW(6), INTERVAL 2 DAY), DATE_SUB(NOW(6), INTERVAL 1 HOUR), DATE_ADD(NOW(6), INTERVAL 1 DAY), \'open\', NOW(6), NOW(6))',
+            [
+                'schedule' => $scheduleId,
+                'slot'     => $pastSlotId,
+                'cycle'    => 'SP-PAST-' . substr($token, 0, 6),
+                'label'    => 'TEST past split window ' . $token,
+            ]
+        );
+        $legacyId = \App\Support\Database::insert(
+            'INSERT INTO inspection_requirements (period_id, lab_id, block_id, assigned_exec_id, status, due_at, created_at, updated_at)
+             VALUES (:period, :lab, :block, :exec, \'overdue\', DATE_SUB(NOW(6), INTERVAL 1 HOUR), NOW(6), NOW(6))',
+            [
+                'period' => $pastPeriodId,
+                'lab'    => $labId,
+                'block'  => $blockId,
+                'exec'   => $userB,
+            ]
+        );
+        $service->syncOpenRequirementsForLab([$labId], true);
+        $pastRows = \App\Support\Database::fetchAll(
+            'SELECT id, assignment_id, assigned_exec_id, pc_start, pc_end
+               FROM inspection_requirements
+              WHERE period_id = :period AND lab_id = :lab
+              ORDER BY pc_start ASC',
+            ['period' => $pastPeriodId, 'lab' => $labId]
+        );
+        $t->same(2, count($pastRows), 'open work generated before the split must gain the missing PC share');
+        if (count($pastRows) === 2) {
+            $t->same(1, (int) $pastRows[0]['pc_start'], 'the adopted pre-split requirement must start at PC 1');
+            $t->same(40, (int) $pastRows[0]['pc_end'], 'the adopted pre-split requirement must end at the boundary');
+            $t->same(41, (int) $pastRows[1]['pc_start'], 'the added pre-split share must continue at the boundary');
+            $t->same(100, (int) $pastRows[1]['pc_end'], 'the added pre-split share must cover the whole lab');
+            $t->same($userB, (int) $pastRows[0]['assigned_exec_id'], 'the first pre-split share must follow today\'s owner');
+            $t->same($userC, (int) $pastRows[1]['assigned_exec_id'], 'the second pre-split share must follow today\'s owner');
+            $adopted = array_map(static fn (array $row): int => (int) $row['assigned_exec_id'], $pastRows);
+            $t->ok(in_array($userB, $adopted, true) && in_array($userC, $adopted, true), 'both split owners must be present');
+        }
+        $legacyAfter = \App\Support\Database::fetchValue(
+            'SELECT COUNT(*) FROM inspection_requirements WHERE id = :id AND pc_start IS NULL',
+            ['id' => $legacyId]
+        );
+        $t->same(0, (int) $legacyAfter, 'the pre-split whole-lab requirement must be adopted into a range');
+
+        throw $rollback;
+    } catch (\RuntimeException $e) {
+        if ($e !== $rollback) {
+            throw $e;
+        }
+    } finally {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+    }
+});
+
+$run('reinspection offers the previous inspector and current lab owner', static function (TestAssertions $t): void {
+    $controller = (string) file_get_contents(BASE_PATH . '/app/Http/Controllers/Inspection/InspectionController.php');
+    $t->contains('ReinspectionService', $controller, 'reinspection must resolve its candidates centrally');
+    $t->contains('resolveTarget(', $controller, 'the posted target must be validated against the resolved candidates');
+    $t->contains("'target_user_id'", $controller, 'the reinspection form must post the chosen executive');
+    $t->contains('assigned_exec_id = :target_exec_id', $controller, 'the chosen executive must become the requirement owner');
+
+    $view = (string) file_get_contents(BASE_PATH . '/app/Views/inspections/show.php');
+    $t->contains('name="target_user_id"', $view, 'the show screen must offer the reinspection target choice');
+    $t->contains('count($reinspectionCandidates) > 1', $view, 'the screen must only ask when the owners differ');
+    $t->contains('Request Reinspection', $view, 'the existing reinspection button must remain');
+
+    if (!\App\Support\Database::isConnected()) {
+        printf("      skipped: database unavailable\n");
+
+        return;
+    }
+
+    $template = \App\Support\Database::fetchOne('SELECT id, version, name FROM checklist_templates ORDER BY id LIMIT 1');
+    $users = \App\Support\Database::fetchAll(
+        "SELECT id FROM users WHERE status = 'active' AND deleted_at IS NULL ORDER BY id ASC LIMIT 3"
+    );
+    if ($template === null || count($users) < 3) {
+        printf("      skipped: reinspection integration needs one template and three active users\n");
+
+        return;
+    }
+
+    $previous = (int) $users[0]['id'];
+    $current = (int) $users[1]['id'];
+    $other = (int) $users[2]['id'];
+    $db = \App\Support\Database::pdo();
+    $rollback = new class extends \RuntimeException {
+    };
+    $token = substr(md5((string) microtime(true)), 0, 8);
+    $today = \App\Support\Clock::nowLocal()->format('Y-m-d');
+    $due = gmdate('Y-m-d H:i:s', strtotime('+7 days'));
+
+    try {
+        $db->beginTransaction();
+
+        $blockId = \App\Support\Database::insert(
+            'INSERT INTO blocks (code, name, is_active, sort_order, created_at, updated_at)
+             VALUES (:code, :name, 1, 0, NOW(6), NOW(6))',
+            ['code' => 'RIB-' . $token, 'name' => 'TEST reinspection block ' . $token]
+        );
+        $labId = \App\Support\Database::insert(
+            'INSERT INTO labs (block_id, code, name, inspection_mode, quick_pc_count, quick_pc_columns,
+                quick_multimedia_count, is_active, requires_inspection, sort_order, created_at, updated_at)
+             VALUES (:block, :code, :name, \'quick\', 40, 4, 1, 1, 1, 0, NOW(6), NOW(6))',
+            ['block' => $blockId, 'code' => 'RIL-' . $token, 'name' => 'TEST reinspection lab']
+        );
+        $scheduleId = \App\Support\Database::insert(
+            'INSERT INTO inspection_schedules (name, template_id, timezone, cycle_type, generation_weeks, active_from, is_active, created_at, updated_at)
+             VALUES (:name, :template, \'Asia/Karachi\', \'weekly_fixed\', 1, :today, 1, NOW(6), NOW(6))',
+            ['name' => 'TEST reinspection schedule ' . $token, 'template' => (int) $template['id'], 'today' => $today]
+        );
+        $slotId = \App\Support\Database::insert(
+            'INSERT INTO schedule_slots (schedule_id, slot_no, weekday, label, opens_at, due_at, sort_order, is_active, created_at, updated_at)
+             VALUES (:schedule, 1, 1, \'Reinspection slot\', \'07:30:00\', \'16:00:00\', 0, 1, NOW(6), NOW(6))',
+            ['schedule' => $scheduleId]
+        );
+        $periodId = \App\Support\Database::insert(
+            'INSERT INTO inspection_periods (schedule_id, slot_id, cycle_key, period_label, opens_at, due_at, closes_at, status, created_at, updated_at)
+             VALUES (:schedule, :slot, :cycle, :label, NOW(6), :due, DATE_ADD(NOW(6), INTERVAL 9 DAY), \'open\', NOW(6), NOW(6))',
+            [
+                'schedule' => $scheduleId,
+                'slot'     => $slotId,
+                'cycle'    => 'RI-' . substr($token, 0, 6),
+                'label'    => 'TEST reinspection window ' . $token,
+                'due'      => $due,
+            ]
+        );
+
+        $assignment = (new \App\Models\AssignmentRepository())->create([
+            'user_id'         => $current,
+            'assignment_type' => 'lab',
+            'lab_id'          => $labId,
+            'effective_from'  => $today,
+            'effective_to'    => null,
+            'is_active'       => 1,
+        ]);
+
+        $requirementId = \App\Support\Database::insert(
+            'INSERT INTO inspection_requirements (period_id, lab_id, block_id, assigned_exec_id, status, due_at, created_at, updated_at)
+             VALUES (:period, :lab, :block, :exec, \'submitted\', :due, NOW(6), NOW(6))',
+            [
+                'period' => $periodId,
+                'lab'    => $labId,
+                'block'  => $blockId,
+                'exec'   => $previous,
+                'due'    => $due,
+            ]
+        );
+
+        $inspectionId = \App\Support\Database::insert(
+            'INSERT INTO inspections
+                (reference_number, requirement_id, period_id, schedule_id, slot_id, block_id, lab_id,
+                 template_id, template_version, template_name_snapshot, mode, inspector_id, assigned_exec_id,
+                 inspection_date, submitted_at, status, created_at, updated_at)
+             VALUES
+                (:reference, :requirement, :period, :schedule, :slot, :block, :lab,
+                 :template, :version, :name, \'quick\', :inspector, :exec,
+                 :inspection_date, NOW(6), \'submitted\', NOW(6), NOW(6))',
+            [
+                'reference'       => 'TEST-RI-' . $token,
+                'requirement'     => $requirementId,
+                'period'          => $periodId,
+                'schedule'        => $scheduleId,
+                'slot'            => $slotId,
+                'block'           => $blockId,
+                'lab'             => $labId,
+                'template'        => (int) $template['id'],
+                'version'         => (int) $template['version'],
+                'name'            => (string) $template['name'],
+                'inspector'       => $previous,
+                'exec'            => $previous,
+                'inspection_date' => $today,
+            ]
+        );
+
+        $inspection = \App\Support\Database::fetchOne('SELECT * FROM inspections WHERE id = :id', ['id' => $inspectionId]);
+        $t->ok($inspection !== null, 'the reinspection fixture inspection must exist');
+        if ($inspection === null) {
+            throw $rollback;
+        }
+
+        $service = new \App\Services\ReinspectionService();
+        $candidates = $service->candidates($inspection);
+        $candidateIds = array_map(static fn (array $candidate): int => (int) $candidate['id'], $candidates);
+        $t->same(2, count($candidates), 'a still-assigned previous inspector and a different current owner must both be offered');
+        $t->ok(in_array($previous, $candidateIds, true), 'the previous inspector must remain a candidate');
+        $t->ok(in_array($current, $candidateIds, true), 'the current lab assignee must be a candidate');
+
+        $missing = $service->resolveTarget($inspection, 0);
+        $t->ok($missing['error'] !== null && $missing['target_id'] === null, 'two candidates must require an explicit choice');
+
+        $invalid = $service->resolveTarget($inspection, $other);
+        $t->ok($invalid['error'] !== null, 'an unrelated executive must not receive the reinspection');
+
+        $chosenCurrent = $service->resolveTarget($inspection, $current);
+        $t->same($current, (int) ($chosenCurrent['target_id'] ?? 0), 'choosing the current owner must target that executive');
+        $chosenPrevious = $service->resolveTarget($inspection, $previous);
+        $t->same($previous, (int) ($chosenPrevious['target_id'] ?? 0), 'choosing the previous inspector must target that executive');
+
+        \App\Support\Database::execute("UPDATE users SET status = 'inactive' WHERE id = :id", ['id' => $previous]);
+        $activeOnly = $service->candidates($inspection);
+        $t->same(1, count($activeOnly), 'an inactive previous inspector must be dropped');
+        $t->same($current, (int) ($activeOnly[0]['id'] ?? 0), 'the current lab assignee must be the fallback');
+
+        \App\Support\Database::execute("UPDATE users SET status = 'active' WHERE id = :id", ['id' => $previous]);
+        \App\Support\Database::execute(
+            'UPDATE user_assignments SET user_id = :user WHERE id = :id',
+            ['user' => $previous, 'id' => $assignment]
+        );
+        \App\Support\Database::execute(
+            'UPDATE inspection_requirements SET assigned_exec_id = :user WHERE id = :id',
+            ['user' => $previous, 'id' => $requirementId]
+        );
+        $single = $service->candidates($inspection);
+        $t->same(1, count($single), 'a previous inspector who still owns the part must be the only candidate');
+        $t->same($previous, (int) ($single[0]['id'] ?? 0), 'the still-assigned previous inspector must be auto-selected');
+
+        throw $rollback;
+    } catch (\RuntimeException $e) {
+        if ($e !== $rollback) {
+            throw $e;
+        }
+    } finally {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+    }
+});
+
 printf("\n%d group(s), %d assertion(s), %d failure(s)\n", $groups, $test->assertions, count($failures));
 
 if ($failures !== []) {

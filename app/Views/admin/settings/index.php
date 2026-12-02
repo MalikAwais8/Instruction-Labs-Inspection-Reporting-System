@@ -40,6 +40,7 @@
     <div class="d-flex flex-wrap gap-2">
         <span class="badge text-bg-secondary">Version: <?= e($appVersion) ?></span>
         <span class="badge text-bg-secondary">Phone limit: <?= e((string) ($phoneMaxDigits ?? phone_max_digits())) ?> digits</span>
+        <span class="badge text-bg-secondary">Split threshold: <?= e((string) max(1, min(\App\Services\LabSplitService::MAX_PCS, \App\Services\SettingService::int(\App\Services\LabSplitService::SETTING_KEY, \App\Services\LabSplitService::DEFAULT_THRESHOLD)))) ?> PCs</span>
     </div>
 </div>
 
@@ -81,11 +82,18 @@
                                                name="settings[<?= e($key) ?>]" value="1" <?= $value === '1' ? 'checked' : '' ?>>
                                     </div>
                                 <?php elseif ($type === 'int'): ?>
-                                    <input type="number" class="form-control"
-                                           id="setting_<?= e(str_replace('.', '_', $key)) ?>"
-                                           name="settings[<?= e($key) ?>]" value="<?= e($value) ?>"
-                                           min="<?= $key === 'general.phone_max_digits' ? '1' : '0' ?>"
-                                           max="<?= $key === 'general.phone_max_digits' ? '30' : '100000' ?>">
+                                    <?php if ($key === \App\Services\LabSplitService::SETTING_KEY): ?>
+                                        <input type="number" class="form-control"
+                                               id="setting_<?= e(str_replace('.', '_', $key)) ?>"
+                                               name="settings[<?= e($key) ?>]" value="<?= e($value) ?>"
+                                               min="1" max="<?= e((string) \App\Services\LabSplitService::MAX_PCS) ?>">
+                                    <?php else: ?>
+                                        <input type="number" class="form-control"
+                                               id="setting_<?= e(str_replace('.', '_', $key)) ?>"
+                                               name="settings[<?= e($key) ?>]" value="<?= e($value) ?>"
+                                               min="<?= $key === 'general.phone_max_digits' ? '1' : '0' ?>"
+                                               max="<?= $key === 'general.phone_max_digits' ? '30' : '100000' ?>">
+                                    <?php endif; ?>
                                 <?php else: ?>
                                     <input type="text" class="form-control"
                                            id="setting_<?= e(str_replace('.', '_', $key)) ?>"

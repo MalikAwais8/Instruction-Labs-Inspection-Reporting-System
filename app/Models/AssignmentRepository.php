@@ -16,7 +16,7 @@ use App\Support\Database;
 final class AssignmentRepository
 {
     private const COLUMNS = 'a.id, a.user_id, a.assignment_type, a.block_id, a.lab_id,
-        a.effective_from, a.effective_to, a.is_active, a.note, a.assigned_by,
+        a.pc_start, a.pc_end, a.effective_from, a.effective_to, a.is_active, a.note, a.assigned_by,
         a.created_at, a.updated_at';
 
     /**
@@ -36,47 +36,80 @@ final class AssignmentRepository
      */
     public function executiveForLab(int $labId, string $date): ?int
     {
-        $labRow = Database::fetchOne(
-            'SELECT a.user_id
-               FROM user_assignments a
-              WHERE a.assignment_type = :lab_type
-                AND a.lab_id = :lab_id
-                AND a.is_active = 1
-                AND a.effective_from <= :lab_date
-                AND (a.effective_to IS NULL OR a.effective_to >= :lab_date_end)
-              ORDER BY a.effective_from DESC, a.id DESC
-              LIMIT 1',
-            [
-                'lab_type'     => 'lab',
-                'lab_id'       => $labId,
-                'lab_date'     => $date,
-                'lab_date_end' => $date,
-            ]
-        );
-        if ($labRow !== null) {
-            return (int) $labRow['user_id'];
+        $rows = $this->activeForLab($labId, $date);
+        $row = $rows[0] ?? null;
+
+        return $row !== null && $row['user_id'] !== null ? (int) $row['user_id'] : null;
+    }
+
+    /**
+     * Active assignment rows for a lab on a local date.
+     *
+     * Lab-specific rows win over block-wide rows. Only active users who are not
+     * soft-deleted are returned, because a suspended/deleted executive cannot be
+     * the current assignee for reinspection or split work.
+     *
+     * @return array<int,array{id:int,user_id:int,user_name:string,assignment_type:string,block_id:int|null,lab_id:int|null,pc_start:int|null,pc_end:int|null,effective_from:string,effective_to:string|null,is_active:int}>
+     */
+    public function activeForLab(int $labId, string $date): array
+    {
+        $sql = 'SELECT a.id, a.user_id, u.full_name AS user_name, a.assignment_type, a.block_id, a.lab_id,
+                       a.pc_start, a.pc_end, a.effective_from, a.effective_to, a.is_active
+                  FROM user_assignments a
+                  JOIN users u ON u.id = a.user_id
+                 WHERE a.assignment_type = :lab_type
+                   AND a.lab_id = :lab_id
+                   AND a.is_active = 1
+                   AND u.deleted_at IS NULL
+                   AND u.status = \'active\'
+                   AND a.effective_from <= :lab_date
+                   AND (a.effective_to IS NULL OR a.effective_to >= :lab_date_end)
+                 ORDER BY a.pc_start ASC, a.effective_from DESC, a.id DESC';
+
+        $rows = Database::fetchAll($sql, [
+            'lab_type'     => 'lab',
+            'lab_id'       => $labId,
+            'lab_date'     => $date,
+            'lab_date_end' => $date,
+        ]);
+
+        if ($rows === []) {
+            $rows = Database::fetchAll(
+                'SELECT a.id, a.user_id, u.full_name AS user_name, a.assignment_type, a.block_id, a.lab_id,
+                        a.pc_start, a.pc_end, a.effective_from, a.effective_to, a.is_active
+                   FROM user_assignments a
+                   JOIN users u ON u.id = a.user_id
+                   JOIN labs l ON l.id = :block_lab_id
+                  WHERE a.assignment_type = :block_type
+                    AND a.block_id = l.block_id
+                    AND a.is_active = 1
+                    AND u.deleted_at IS NULL
+                    AND u.status = \'active\'
+                    AND a.effective_from <= :block_date
+                    AND (a.effective_to IS NULL OR a.effective_to >= :block_date_end)
+                  ORDER BY a.pc_start ASC, a.effective_from DESC, a.id DESC',
+                [
+                    'block_lab_id'   => $labId,
+                    'block_type'     => 'block',
+                    'block_date'     => $date,
+                    'block_date_end' => $date,
+                ]
+            );
         }
 
-        $blockRow = Database::fetchOne(
-            'SELECT a.user_id
-               FROM user_assignments a
-               JOIN labs l ON l.id = :block_lab_id
-              WHERE a.assignment_type = :block_type
-                AND a.block_id = l.block_id
-                AND a.is_active = 1
-                AND a.effective_from <= :block_date
-                AND (a.effective_to IS NULL OR a.effective_to >= :block_date_end)
-              ORDER BY a.effective_from DESC, a.id DESC
-              LIMIT 1',
-            [
-                'block_lab_id'   => $labId,
-                'block_type'     => 'block',
-                'block_date'     => $date,
-                'block_date_end' => $date,
-            ]
-        );
+        return array_values(array_map(static function (array $row): array {
+            $row['id'] = (int) ($row['id'] ?? 0);
+            $row['user_id'] = (int) ($row['user_id'] ?? 0);
+            $row['user_name'] = (string) ($row['user_name'] ?? '');
+            $row['assignment_type'] = (string) ($row['assignment_type'] ?? 'lab');
+            $row['block_id'] = $row['block_id'] !== null ? (int) $row['block_id'] : null;
+            $row['lab_id'] = $row['lab_id'] !== null ? (int) $row['lab_id'] : null;
+            $row['pc_start'] = $row['pc_start'] !== null ? (int) $row['pc_start'] : null;
+            $row['pc_end'] = $row['pc_end'] !== null ? (int) $row['pc_end'] : null;
+            $row['is_active'] = (int) ($row['is_active'] ?? 0);
 
-        return $blockRow !== null ? (int) $blockRow['user_id'] : null;
+            return $row;
+        }, $rows));
     }
 
     /**
@@ -164,22 +197,89 @@ final class AssignmentRepository
     }
 
     /**
+     * Active lab rows for a date range, including user labels. Used when an
+     * administrator replaces a whole-lab assignment with explicit PC parts.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    public function activeLabRowsForRange(int $labId, string $from, ?string $to): array
+    {
+        return Database::fetchAll(
+            'SELECT a.*, u.full_name AS user_name, u.email AS user_email
+               FROM user_assignments a
+               JOIN users u ON u.id = a.user_id
+              WHERE a.assignment_type = \'lab\'
+                AND a.lab_id = :lab_id
+                AND a.is_active = 1
+                AND a.effective_from <= COALESCE(:effective_to, DATE \'2999-12-31\')
+                AND COALESCE(a.effective_to, DATE \'2999-12-31\') >= :effective_from
+              ORDER BY a.pc_start ASC, a.id ASC',
+            [
+                'lab_id'         => $labId,
+                'effective_from' => $from,
+                'effective_to'   => $to !== '' ? $to : null,
+            ]
+        );
+    }
+
+    /**
+     * Whether an active assignment already owns any PC in the supplied lab
+     * range. Date overlap is checked as well as PC overlap.
+     *
+     * @param array<string,mixed> $candidate
+     */
+    public function hasRangeOverlap(array $candidate, ?int $ignoreId = null): bool
+    {
+        $sql = 'SELECT COUNT(*) FROM user_assignments a
+                 WHERE a.assignment_type = :assignment_type
+                   AND a.lab_id = :lab_id
+                   AND a.is_active = 1
+                   AND a.effective_from <= COALESCE(:effective_to, DATE \'2999-12-31\')
+                   AND COALESCE(a.effective_to, DATE \'2999-12-31\') >= :effective_from
+                   AND COALESCE(a.pc_start, 1) <= :pc_end
+                   AND COALESCE(a.pc_end, 2147483647) >= :pc_start';
+        $params = [
+            'assignment_type' => (string) ($candidate['assignment_type'] ?? 'lab'),
+            'lab_id'          => (int) ($candidate['lab_id'] ?? 0),
+            'effective_from'  => (string) ($candidate['effective_from'] ?? ''),
+            'effective_to'    => $candidate['effective_to'] ?? null,
+            'pc_start'        => (int) ($candidate['pc_start'] ?? 1),
+            'pc_end'          => (int) ($candidate['pc_end'] ?? 2147483647),
+        ];
+
+        if ($ignoreId !== null) {
+            $sql .= ' AND a.id != :ignore_id';
+            $params['ignore_id'] = $ignoreId;
+        }
+
+        return (int) Database::fetchValue($sql, $params) > 0;
+    }
+
+    /**
      * @param array<string,mixed> $data
      */
     public function create(array $data): int
     {
         $type = (string) ($data['assignment_type'] ?? 'block');
+        $pcStart = $data['pc_start'] ?? null;
+        $pcEnd = $data['pc_end'] ?? null;
+        if ($type !== 'lab' || $pcStart === null || $pcEnd === null) {
+            $pcStart = null;
+            $pcEnd = null;
+        }
 
         return Database::insert(
             'INSERT INTO user_assignments (user_id, assignment_type, block_id, lab_id,
-                effective_from, effective_to, is_active, note, assigned_by, created_at, updated_at)
+                pc_start, pc_end, effective_from, effective_to, is_active, note, assigned_by, created_at, updated_at)
              VALUES (:user_id, :assignment_type, :block_id, :lab_id,
-                :effective_from, :effective_to, :is_active, :note, :assigned_by, NOW(6), NOW(6))',
+                :pc_start, :pc_end, :effective_from, :effective_to, :is_active, :note, :assigned_by, NOW(6), NOW(6))',
             [
                 'user_id'         => (int) ($data['user_id'] ?? 0),
                 'assignment_type' => $type,
                 'block_id'        => $type === 'block' ? (int) ($data['block_id'] ?? 0) : null,
                 'lab_id'          => $type === 'lab' ? (int) ($data['lab_id'] ?? 0) : null,
+                'pc_start'        => $pcStart !== null ? (int) $pcStart : null,
+                'pc_end'          => $pcEnd !== null ? (int) $pcEnd : null,
                 'effective_from'  => (string) ($data['effective_from'] ?? ''),
                 'effective_to'    => $data['effective_to'] ?? null,
                 'is_active'       => (int) ($data['is_active'] ?? 1),
@@ -194,8 +294,8 @@ final class AssignmentRepository
      */
     public function update(int $id, array $data): void
     {
-        $allowed = ['user_id', 'assignment_type', 'block_id', 'lab_id', 'effective_from',
-            'effective_to', 'is_active', 'note'];
+        $allowed = ['user_id', 'assignment_type', 'block_id', 'lab_id', 'pc_start', 'pc_end',
+            'effective_from', 'effective_to', 'is_active', 'note'];
         $sets = [];
         $params = ['id' => $id];
 
@@ -290,7 +390,7 @@ final class AssignmentRepository
         );
 
         $items = Database::fetchAll(
-            "SELECT a.id, a.user_id, a.assignment_type, a.block_id, a.lab_id,
+            "SELECT a.id, a.user_id, a.assignment_type, a.block_id, a.lab_id, a.pc_start, a.pc_end,
                     a.effective_from, a.effective_to, a.is_active, a.note, a.created_at,
                     u.full_name AS user_name, u.email AS user_email,
                     b.name AS block_name, b.code AS block_code,

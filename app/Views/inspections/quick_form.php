@@ -1,11 +1,14 @@
 <?php
 /**
  * @var array<string,mixed> $requirement
- * @var array{pc_count:int,pc_columns:int,multimedia_count:int} $quick
+ * @var array{pc_start:int,pc_end:int,pc_count:int,pc_columns:int,multimedia_count:int} $quick
  */
-$pcCount = (int) ($quick['pc_count'] ?? 40);
+$pcStart = (int) ($quick['pc_start'] ?? 1);
+$pcEnd = (int) ($quick['pc_end'] ?? ($quick['pc_count'] ?? 40));
+$pcCount = (int) ($quick['pc_count'] ?? max(1, $pcEnd - $pcStart + 1));
 $columns = (int) ($quick['pc_columns'] ?? 4);
 $multimediaCount = (int) ($quick['multimedia_count'] ?? 1);
+$pcRangeLabel = $pcStart === $pcEnd ? ('PC ' . $pcStart) : ('PCs ' . $pcStart . '–' . $pcEnd);
 $checked = static function (string $key, int $no): string {
     return '<input type="hidden" name="' . $key . '[' . $no . ']" value="0">'
         . '<input class="form-check-input" type="checkbox" name="' . $key . '[' . $no . ']" id="' . $key . '_' . $no . '" value="1" checked>';
@@ -22,8 +25,8 @@ $checked = static function (string $key, int $no): string {
                         <div class="text-muted small"><?= e($requirement['lab_name']) ?></div>
                     </div>
                     <div class="text-end">
-                        <div class="text-muted small">Configured assets</div>
-                        <div class="fw-semibold"><?= $pcCount ?> PCs &middot; <?= $multimediaCount ?> multimedia</div>
+                        <div class="text-muted small">Assigned share</div>
+                        <div class="fw-semibold"><?= e($pcRangeLabel) ?> (<?= $pcCount ?> PCs) &middot; <?= $multimediaCount ?> multimedia</div>
                         <div class="text-muted small"><?= $columns ?> grid columns</div>
                     </div>
                 </div>
@@ -35,7 +38,7 @@ $checked = static function (string $key, int $no): string {
 
             <div class="card mb-3">
                 <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-                    <span>PCs</span>
+                    <span><?= e($pcRangeLabel) ?></span>
                     <div class="d-flex gap-2">
                         <button type="button" class="btn btn-sm btn-outline-light" data-quick-all-pc>All PCs operational and powered on</button>
                         <span class="badge text-bg-secondary" data-quick-pc-summary><?= $pcCount ?> operational</span>
@@ -44,7 +47,7 @@ $checked = static function (string $key, int $no): string {
                 <div class="card-body">
                     <div class="table-responsive">
                         <div class="quick-grid" style="display:grid;grid-template-columns:repeat(<?= $columns ?>,minmax(180px,1fr));gap:.75rem;min-width:<?= ($columns * 180) ?>px">
-                            <?php for ($no = 1; $no <= $pcCount; $no++): ?>
+                            <?php for ($no = $pcStart; $no <= $pcEnd; $no++): ?>
                                 <div class="border border-secondary-subtle rounded p-3 quick-pc-card">
                                     <div class="d-flex justify-content-between align-items-center mb-2">
                                         <span class="fw-semibold">PC <?= $no ?></span>

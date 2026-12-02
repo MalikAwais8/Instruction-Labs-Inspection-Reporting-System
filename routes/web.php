@@ -1107,6 +1107,22 @@ return [
     ],
     [
         'method'     => 'GET',
+        'path'       => '/admin/assignments/split',
+        'name'       => 'admin.assignments.split',
+        'action'     => [AssignmentController::class, 'splitForm'],
+        'middleware' => ['auth', 'permission'],
+        'permission' => 'assignments.manage',
+    ],
+    [
+        'method'     => 'POST',
+        'path'       => '/admin/assignments/split',
+        'name'       => 'admin.assignments.split.store',
+        'action'     => [AssignmentController::class, 'splitStore'],
+        'middleware' => ['auth', 'permission', 'csrf'],
+        'permission' => 'assignments.manage',
+    ],
+    [
+        'method'     => 'GET',
         'path'       => '/admin/assignments/{id:\d+}/edit',
         'name'       => 'admin.assignments.edit',
         'action'     => [AssignmentController::class, 'edit'],

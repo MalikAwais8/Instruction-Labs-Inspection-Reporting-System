@@ -11,8 +11,10 @@ use App\Models\LabRepository;
 use App\Models\UserRepository;
 use App\Services\AssignmentService;
 use App\Services\AuditService;
+use App\Services\LabSplitService;
 use App\Services\UserManagementPolicy;
 use App\Services\UserVisibilityService;
+use App\Support\Clock;
 use App\Support\Database;
 use App\Support\Paginator;
 use App\Support\Session;
@@ -86,11 +88,218 @@ final class AssignmentController extends Controller
     public function create()
     {
         return $this->view('admin/assignments/create', [
-            'title'  => 'Create assignment',
-            'users'  => $this->assignableUsers($this->userId() ?? 0),
-            'blocks' => $this->blocks->allActive(),
-            'labs'   => $this->labs->allActive(),
+            'title'          => 'Create assignment',
+            'users'          => $this->assignableUsers($this->userId() ?? 0),
+            'blocks'         => $this->blocks->allActive(),
+            'labs'           => $this->labs->allActive(),
+            'splitEligible'  => false,
+            'splitThreshold' => (new LabSplitService($this->assignments))->threshold(),
         ]);
+    }
+
+    /**
+     * Form for replacing a large quick lab's whole-lab assignment with one row
+     * per executive and a consecutive, gap-free PC range.
+     */
+    public function splitForm()
+    {
+        $service = new LabSplitService($this->assignments);
+        $labId = (int) $this->query('lab_id', 0);
+        $lab = null;
+        $rows = [];
+        $today = Clock::nowLocal()->format('Y-m-d');
+        $activeRows = [];
+
+        if ($labId > 0) {
+            $candidate = $this->labs->find($labId);
+            if ($candidate === null || !$service->supportsSplit($candidate)) {
+                Session::flash('error', 'That lab is not eligible for a split assignment. Only quick-mode labs above the configured PC threshold can be split.');
+                $labId = 0;
+            } else {
+                $block = $this->blocks->find((int) ($candidate['block_id'] ?? 0));
+                $candidate['block_code'] = (string) ($block['code'] ?? '');
+                $candidate['block_name'] = (string) ($block['name'] ?? '');
+                $lab = $candidate;
+                $pcCount = $service->labPcCount($lab);
+                $activeRows = $this->assignments->activeLabRowsForRange($labId, $today, null);
+                $ranged = array_values(array_filter($activeRows, static fn (array $row): bool => $row['pc_start'] !== null && $row['pc_end'] !== null));
+
+                if ($ranged !== []) {
+                    foreach ($ranged as $row) {
+                        $rows[] = [
+                            'user_id'  => (string) $row['user_id'],
+                            'pc_start' => (string) $row['pc_start'],
+                            'pc_end'   => (string) $row['pc_end'],
+                        ];
+                    }
+                } elseif ($activeRows !== []) {
+                    $first = $activeRows[0];
+                    $rows[] = [
+                        'user_id'  => (string) $first['user_id'],
+                        'pc_start' => '1',
+                        'pc_end'   => (string) $pcCount,
+                    ];
+                }
+
+                while (count($rows) < 2) {
+                    $rows[] = ['user_id' => '', 'pc_start' => '', 'pc_end' => ''];
+                }
+            }
+        }
+
+        return $this->view('admin/assignments/split', [
+            'title'       => 'Split lab assignment',
+            'labs'        => $service->eligibleLabs(),
+            'lab'         => $lab,
+            'rows'        => $rows,
+            'activeRows'  => $activeRows,
+            'threshold'   => $service->threshold(),
+            'users'       => $this->assignableUsers($this->userId() ?? 0),
+            'today'       => $today,
+        ]);
+    }
+
+    /**
+     * Replace the overlapping active rows for one eligible lab with the
+     * submitted PC parts, then propagate the new owners to open work.
+     */
+    public function splitStore()
+    {
+        $actorId = $this->userId() ?? 0;
+        $labId = (int) $this->post('lab_id', 0);
+        $lab = $labId > 0 ? $this->labs->find($labId) : null;
+        $service = new LabSplitService($this->assignments);
+
+        if ($lab === null || !$service->supportsSplit($lab)) {
+            Session::flash('error', 'Choose an eligible quick-mode lab above the configured PC threshold.');
+            $this->rememberInput($this->request->all());
+
+            return $this->redirect('admin.assignments.split');
+        }
+
+        $pcCount = $service->labPcCount($lab);
+        $from = trim((string) $this->post('effective_from', ''));
+        $today = Clock::nowLocal()->format('Y-m-d');
+        if ($from === '') {
+            $from = $today;
+        }
+        $to = trim((string) $this->post('effective_to', ''));
+        $note = trim((string) $this->post('note', '')) ?: null;
+
+        $postedRows = $this->post('rows', []);
+        $postedRows = is_array($postedRows) ? $postedRows : [];
+        $rows = [];
+        foreach ($postedRows as $postedRow) {
+            if (!is_array($postedRow)) {
+                continue;
+            }
+            $userId = (int) ($postedRow['user_id'] ?? 0);
+            $start = trim((string) ($postedRow['pc_start'] ?? ''));
+            $end = trim((string) ($postedRow['pc_end'] ?? ''));
+            if ($userId <= 0 && $start === '' && $end === '') {
+                continue;
+            }
+            $rows[] = [
+                'user_id'  => $userId,
+                'pc_start' => $start,
+                'pc_end'   => $end,
+            ];
+        }
+
+        $validator = $this->validate(
+            ['effective_from' => $from, 'effective_to' => $to],
+            ['effective_from' => 'required|date', 'effective_to' => 'date'],
+            ['effective_from' => 'Effective from', 'effective_to' => 'Effective to']
+        );
+        $errors = $validator->fails() ? $validator->errors() : [];
+        if ($to !== '' && $to < $from) {
+            $errors[] = 'The end date must be on or after the start date.';
+        }
+        $errors = array_merge($errors, $service->validateSplitRows($rows, $pcCount));
+
+        $allowedUsers = [];
+        foreach ($this->assignableUsers($actorId) as $allowedUser) {
+            $allowedUsers[(int) $allowedUser['id']] = $allowedUser;
+        }
+        foreach ($rows as $row) {
+            $userId = (int) ($row['user_id'] ?? 0);
+            if ($userId <= 0) {
+                continue;
+            }
+            $user = $this->users->find($userId);
+            if ($user === null || (string) ($user['status'] ?? '') !== 'active') {
+                $errors[] = 'Choose active executives for every split row.';
+                continue;
+            }
+            if (!isset($allowedUsers[$userId])) {
+                $errors[] = 'One of the selected executives is not available for assignments.';
+            }
+            $this->userPolicy->assertCanManage($actorId, $userId);
+        }
+
+        if ($errors !== []) {
+            Session::flash('error', implode(' ', array_values(array_unique($errors))));
+            $this->rememberInput($this->request->all());
+
+            return $this->redirect('admin.assignments.split', ['lab_id' => $labId]);
+        }
+
+        $result = Database::transaction(function () use ($labId, $lab, $rows, $from, $to, $note, $actorId, $pcCount): array {
+            $replacedIds = [];
+            foreach ($this->assignments->activeLabRowsForRange($labId, $from, $to !== '' ? $to : null) as $existing) {
+                $this->assignments->deactivate((int) $existing['id']);
+                $replacedIds[] = (int) $existing['id'];
+            }
+
+            $createdIds = [];
+            foreach ($rows as $row) {
+                $createdIds[] = $this->assignments->create([
+                    'user_id'         => (int) $row['user_id'],
+                    'assignment_type' => 'lab',
+                    'block_id'        => null,
+                    'lab_id'          => $labId,
+                    'pc_start'        => (int) $row['pc_start'],
+                    'pc_end'          => (int) $row['pc_end'],
+                    'effective_from'  => $from,
+                    'effective_to'    => $to !== '' ? $to : null,
+                    'is_active'       => 1,
+                    'note'            => $note,
+                    'assigned_by'     => $actorId,
+                ]);
+            }
+
+            $propagation = $this->assignmentService->afterBulkCreate($createdIds, $actorId);
+
+            AuditService::log(
+                'assignments.split',
+                'lab',
+                (string) $labId,
+                'Split ' . (string) ($lab['code'] ?? ('lab #' . $labId)) . ' into ' . count($createdIds) . ' PC range assignment(s)',
+                [
+                    'lab_id'        => $labId,
+                    'pc_count'      => $pcCount,
+                    'ranges'        => $rows,
+                    'replaced_ids'  => $replacedIds,
+                    'assignment_ids'=> $createdIds,
+                    'propagation'   => $propagation,
+                ]
+            );
+
+            return [
+                'created'       => count($createdIds),
+                'replaced'      => count($replacedIds),
+                'propagation'   => $propagation,
+            ];
+        });
+
+        Session::flash(
+            'success',
+            $result['created'] . ' PC-range assignment(s) created for ' . (string) ($lab['code'] ?? 'the lab')
+            . '. ' . $result['replaced'] . ' overlapping assignment(s) were replaced. '
+            . (int) ($result['propagation']['requirements'] ?? 0) . ' open requirement(s) updated; submitted inspections were left untouched.'
+        );
+
+        return $this->redirect('admin.assignments.index');
     }
 
     public function store()
@@ -302,13 +511,20 @@ final class AssignmentController extends Controller
             return $this->redirect('admin.assignments.index');
         }
 
+        $splitService = new LabSplitService($this->assignments);
+        $splitLab = (string) $assignment['assignment_type'] === 'lab' && !empty($assignment['lab_id'])
+            ? $this->labs->find((int) $assignment['lab_id'])
+            : null;
+
         return $this->view('admin/assignments/edit', [
-            'title'      => 'Edit assignment #' . $assignment['id'],
-            'assignment' => $assignment,
-            'users'      => $this->assignableUsers($this->userId() ?? 0),
-            'blocks'     => $this->blocks->allActive(),
-            'labs'       => $this->labs->allActive(),
-            'history'    => $this->assignmentService->historyForAssignment((int) $assignment['id']),
+            'title'          => 'Edit assignment #' . $assignment['id'],
+            'assignment'     => $assignment,
+            'users'          => $this->assignableUsers($this->userId() ?? 0),
+            'blocks'         => $this->blocks->allActive(),
+            'labs'           => $this->labs->allActive(),
+            'splitEligible'  => $splitLab !== null && $splitService->supportsSplit($splitLab),
+            'splitThreshold' => $splitService->threshold(),
+            'history'        => $this->assignmentService->historyForAssignment((int) $assignment['id']),
         ]);
     }
 
@@ -362,17 +578,47 @@ final class AssignmentController extends Controller
             $postedLabs = $postedLabs !== '' ? [$postedLabs] : [];
         }
         $labId = !empty($postedLabs) ? (int) reset($postedLabs) : (int) ($assignment['lab_id'] ?? 0);
+        $labRow = null;
         if ((string) $assignment['assignment_type'] === 'lab') {
             if ($labId <= 0) {
                 Session::flash('error', 'Choose a lab for this assignment.');
 
                 return $this->redirect('admin.assignments.edit', ['id' => $id]);
             }
-            if ($this->labs->find($labId) === null) {
+            $labRow = $this->labs->find($labId);
+            if ($labRow === null) {
                 Session::flash('error', 'The selected lab does not exist.');
 
                 return $this->redirect('admin.assignments.edit', ['id' => $id]);
             }
+        }
+
+        $pcStart = trim((string) $this->post('pc_start', (string) ($assignment['pc_start'] ?? '')));
+        $pcEnd = trim((string) $this->post('pc_end', (string) ($assignment['pc_end'] ?? '')));
+        $hasRange = $pcStart !== '' || $pcEnd !== '';
+        $rangeError = null;
+        if ($hasRange) {
+            if ($labRow === null || $pcStart === '' || $pcEnd === '') {
+                $rangeError = 'Enter both the start and end PC, or leave both blank for the whole lab.';
+            } elseif (!ctype_digit($pcStart) || !ctype_digit($pcEnd)) {
+                $rangeError = 'PC ranges must use whole numbers.';
+            } else {
+                $split = new LabSplitService($this->assignments);
+                if (!$split->supportsSplit($labRow)) {
+                    $rangeError = 'PC ranges are only available for quick-mode labs above the configured split threshold.';
+                } else {
+                    $pcCount = $split->labPcCount($labRow);
+                    if ((int) $pcStart < 1 || (int) $pcEnd > $pcCount || (int) $pcStart > (int) $pcEnd) {
+                        $rangeError = 'The PC range must be between 1 and ' . $pcCount . ', with the start not after the end.';
+                    }
+                }
+            }
+        }
+
+        if ($rangeError !== null) {
+            Session::flash('error', $rangeError);
+
+            return $this->redirect('admin.assignments.edit', ['id' => $id]);
         }
 
         $validator = $this->validate(
@@ -400,6 +646,8 @@ final class AssignmentController extends Controller
             'assignment_type' => (string) $assignment['assignment_type'],
             'block_id'        => $assignment['block_id'],
             'lab_id'          => (string) $assignment['assignment_type'] === 'lab' ? $labId : $assignment['lab_id'],
+            'pc_start'        => $hasRange ? (int) $pcStart : null,
+            'pc_end'          => $hasRange ? (int) $pcEnd : null,
             'effective_from'  => $from,
             'effective_to'    => $to !== '' ? $to : null,
             'is_active'       => $isActive,
@@ -412,11 +660,18 @@ final class AssignmentController extends Controller
 
             return $this->redirect('admin.assignments.edit', ['id' => $id]);
         }
+        if ($isActive && $hasRange && $this->assignments->hasRangeOverlap($after, $id)) {
+            Session::flash('error', 'These PCs overlap another active assignment for the same lab and dates.');
+
+            return $this->redirect('admin.assignments.edit', ['id' => $id]);
+        }
 
         $propagation = Database::transaction(function () use ($id, $after, $before, $actorId): array {
             $this->assignments->update($id, [
                 'user_id'        => $after['user_id'],
                 'lab_id'         => $after['lab_id'],
+                'pc_start'       => $after['pc_start'],
+                'pc_end'         => $after['pc_end'],
                 'effective_from' => $after['effective_from'],
                 'effective_to'   => $after['effective_to'],
                 'is_active'      => $after['is_active'],

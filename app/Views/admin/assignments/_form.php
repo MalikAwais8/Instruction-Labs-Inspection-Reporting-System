@@ -6,9 +6,13 @@
  * @var array<int,array<string,mixed>> $users
  * @var array<int,array<string,mixed>> $blocks
  * @var array<int,array<string,mixed>> $labs
+ * @var bool $splitEligible
+ * @var int $splitThreshold
  */
 $assignment = $assignment ?? null;
 $editing = $assignment !== null;
+$splitEligible = (bool) ($splitEligible ?? false);
+$splitThreshold = (int) ($splitThreshold ?? 40);
 $currentType = $editing ? (string) ($assignment['assignment_type'] ?? 'lab') : 'lab';
 $action = $editing
     ? route('admin.assignments.update', ['id' => $assignment['id']])
@@ -110,6 +114,34 @@ if ($editing && $currentType === 'block') {
                                 <label class="form-label">Scope</label>
                                 <input class="form-control" value="<?= e('All labs in ' . $blockLabel) ?>" disabled>
                                 <input type="hidden" name="block_id" value="<?= e($selectedBlockId) ?>">
+                            </div>
+                        <?php endif; ?>
+
+                        <?php if ($editing && $currentType === 'lab' && $splitEligible): ?>
+                            <div class="col-md-3">
+                                <label for="pc_start" class="form-label">Start PC</label>
+                                <input type="number" class="form-control" id="pc_start" name="pc_start" min="1"
+                                       value="<?= e($value('pc_start')) ?>" placeholder="1">
+                            </div>
+                            <div class="col-md-3">
+                                <label for="pc_end" class="form-label">End PC</label>
+                                <input type="number" class="form-control" id="pc_end" name="pc_end" min="1"
+                                       value="<?= e($value('pc_end')) ?>" placeholder="Whole lab">
+                            </div>
+                            <div class="col-12">
+                                <div class="form-text">
+                                    Leave both PC fields blank to keep this executive responsible for the whole lab.
+                                    All active ranges for a split lab must cover every PC exactly once; use
+                                    <a href="<?= e(route('admin.assignments.split', ['lab_id' => $assignment['lab_id']])) ?>">Split large lab</a>
+                                    to record the complete set in one step.
+                                </div>
+                            </div>
+                        <?php elseif ($editing && $currentType === 'lab'): ?>
+                            <div class="col-12">
+                                <div class="form-text">
+                                    PC ranges are available only for quick-mode labs above the current
+                                    <?= e((string) $splitThreshold) ?> PC split threshold.
+                                </div>
                             </div>
                         <?php endif; ?>
 

@@ -182,6 +182,21 @@ final class SettingsController extends Controller
             $values['general.phone_max_digits'] = $maxDigits;
         }
 
+        if (isset($values[\App\Services\LabSplitService::SETTING_KEY])) {
+            $splitThreshold = (int) $values[\App\Services\LabSplitService::SETTING_KEY];
+
+            if ($splitThreshold < 1 || $splitThreshold > \App\Services\LabSplitService::MAX_PCS) {
+                Session::flash(
+                    'error',
+                    'The split lab PC threshold must be between 1 and ' . \App\Services\LabSplitService::MAX_PCS . '.'
+                );
+
+                return $this->redirect('admin.settings.index');
+            }
+
+            $values[\App\Services\LabSplitService::SETTING_KEY] = $splitThreshold;
+        }
+
         SettingService::setMany($values, $this->userId());
 
         AuditService::log(
