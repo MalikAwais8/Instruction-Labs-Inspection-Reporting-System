@@ -42,6 +42,10 @@ return [
         'name' => 'Manage assignments', 'group' => 'structure', 'delegable' => true, 'owner_only' => false, 'system' => false,
         'description' => 'Assign and unassign executives to blocks and labs.',
     ],
+    'assignments.split' => [
+        'name' => 'Split large labs', 'group' => 'structure', 'delegable' => true, 'owner_only' => false, 'system' => false,
+        'description' => 'Share one quick-mode lab above the PC threshold between several executives, one consecutive PC range each. Delegated by a system administrator.',
+    ],
 
     // ------------------------------------------------------------ checklist
     'checklists.view' => [

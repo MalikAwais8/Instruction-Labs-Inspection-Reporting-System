@@ -56,10 +56,14 @@
         Showing <?= e((string) $paginator->from()) ?>&ndash;<?= e((string) $paginator->to()) ?>
         of <?= e((string) $paginator->total()) ?> assignments
     </p>
-    <?php if (can('assignments.manage')): ?>
+    <?php if (can('assignments.manage') || can('assignments.split')): ?>
         <div class="d-flex flex-wrap gap-2">
-            <a href="<?= e(route('admin.assignments.split')) ?>" class="btn btn-sm btn-outline-primary"><?= icon('desktop') ?> Split large lab</a>
-            <a href="<?= e(route('admin.assignments.create')) ?>" class="btn btn-sm btn-primary"><?= icon('plus') ?> Create assignment</a>
+            <?php if (can('assignments.split')): ?>
+                <a href="<?= e(route('admin.assignments.split')) ?>" class="btn btn-sm btn-outline-primary"><?= icon('desktop') ?> Split large lab</a>
+            <?php endif; ?>
+            <?php if (can('assignments.manage')): ?>
+                <a href="<?= e(route('admin.assignments.create')) ?>" class="btn btn-sm btn-primary"><?= icon('plus') ?> Create assignment</a>
+            <?php endif; ?>
         </div>
     <?php endif; ?>
 </div>

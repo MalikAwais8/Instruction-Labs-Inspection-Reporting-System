@@ -87,13 +87,16 @@ final class AssignmentController extends Controller
 
     public function create()
     {
+        $splitService = new LabSplitService($this->assignments);
+
         return $this->view('admin/assignments/create', [
             'title'          => 'Create assignment',
             'users'          => $this->assignableUsers($this->userId() ?? 0),
             'blocks'         => $this->blocks->allActive(),
             'labs'           => $this->labs->allActive(),
+            'splitLabs'      => $splitService->eligibleLabs(),
             'splitEligible'  => false,
-            'splitThreshold' => (new LabSplitService($this->assignments))->threshold(),
+            'splitThreshold' => $splitService->threshold(),
         ]);
     }
 
@@ -522,7 +525,7 @@ final class AssignmentController extends Controller
             'users'          => $this->assignableUsers($this->userId() ?? 0),
             'blocks'         => $this->blocks->allActive(),
             'labs'           => $this->labs->allActive(),
-            'splitEligible'  => $splitLab !== null && $splitService->supportsSplit($splitLab),
+            'splitEligible'  => can('assignments.split') && $splitLab !== null && $splitService->supportsSplit($splitLab),
             'splitThreshold' => $splitService->threshold(),
             'history'        => $this->assignmentService->historyForAssignment((int) $assignment['id']),
         ]);
@@ -596,6 +599,11 @@ final class AssignmentController extends Controller
         $pcStart = trim((string) $this->post('pc_start', (string) ($assignment['pc_start'] ?? '')));
         $pcEnd = trim((string) $this->post('pc_end', (string) ($assignment['pc_end'] ?? '')));
         $hasRange = $pcStart !== '' || $pcEnd !== '';
+        if ($hasRange && !can('assignments.split')) {
+            Session::flash('error', 'You are not allowed to change a split PC range.');
+
+            return $this->redirect('admin.assignments.edit', ['id' => $id]);
+        }
         $rangeError = null;
         if ($hasRange) {
             if ($labRow === null || $pcStart === '' || $pcEnd === '') {

@@ -34,12 +34,25 @@ while (count($rows) < 2) {
 }
 
 $pcCount = $lab !== null ? max(1, (int) ($lab['quick_pc_count'] ?? 40)) : 0;
-$renderRow = static function (array $row) use ($users, $pcCount): void {
+
+/**
+ * Render one PC-range row.
+ *
+ * The index is positional: each row's fields must share the same
+ * "rows[N][field]" key so PHP receives one array element per row. Using
+ * "rows[][field]" would append a new element for every field and split a
+ * single executive's data across three bogus rows.
+ *
+ * @param int|string $index
+ * @param array<string,mixed> $row
+ */
+$renderRow = static function ($index, array $row) use ($users, $pcCount): void {
+    $key = (string) $index;
     ?>
     <div class="row g-2 align-items-end split-row mb-2">
         <div class="col-md-6">
             <label class="form-label small">Executive</label>
-            <select class="form-select" name="rows[][user_id]">
+            <select class="form-select" name="rows[<?= e($key) ?>][user_id]">
                 <option value="">Choose an executive…</option>
                 <?php foreach ($users as $user): ?>
                     <option value="<?= e((string) $user['id']) ?>"
@@ -51,12 +64,12 @@ $renderRow = static function (array $row) use ($users, $pcCount): void {
         </div>
         <div class="col-6 col-md-2">
             <label class="form-label small">Start PC</label>
-            <input type="number" class="form-control" name="rows[][pc_start]" min="1" max="<?= e((string) max(1, $pcCount)) ?>"
+            <input type="number" class="form-control" name="rows[<?= e($key) ?>][pc_start]" min="1" max="<?= e((string) max(1, $pcCount)) ?>"
                    value="<?= e((string) ($row['pc_start'] ?? '')) ?>" placeholder="1">
         </div>
         <div class="col-6 col-md-2">
             <label class="form-label small">End PC</label>
-            <input type="number" class="form-control" name="rows[][pc_end]" min="1" max="<?= e((string) max(1, $pcCount)) ?>"
+            <input type="number" class="form-control" name="rows[<?= e($key) ?>][pc_end]" min="1" max="<?= e((string) max(1, $pcCount)) ?>"
                    value="<?= e((string) ($row['pc_end'] ?? '')) ?>" placeholder="<?= e((string) max(1, $pcCount)) ?>">
         </div>
         <div class="col-md-2">
@@ -152,9 +165,9 @@ $renderRow = static function (array $row) use ($users, $pcCount): void {
                             <button type="button" class="btn btn-sm btn-outline-primary" id="split-add-row"><?= icon('plus') ?> Add executive</button>
                         </div>
 
-                        <div id="split-rows">
-                            <?php foreach ($rows as $row): ?>
-                                <?php $renderRow($row); ?>
+                        <div id="split-rows" data-pc-count="<?= e((string) $pcCount) ?>">
+                            <?php foreach ($rows as $rowIndex => $row): ?>
+                                <?php $renderRow($rowIndex, $row); ?>
                             <?php endforeach; ?>
                         </div>
 
@@ -200,32 +213,8 @@ $renderRow = static function (array $row) use ($users, $pcCount): void {
     </div>
 
     <template id="split-row-template">
-        <?php $renderRow(['user_id' => '', 'pc_start' => '', 'pc_end' => '']); ?>
+        <?php $renderRow('__INDEX__', ['user_id' => '', 'pc_start' => '', 'pc_end' => '']); ?>
     </template>
 
-    <script>
-        (function () {
-            var rows = document.getElementById('split-rows');
-            var template = document.getElementById('split-row-template');
-            var add = document.getElementById('split-add-row');
-            if (!rows || !template || !add) {
-                return;
-            }
-            add.addEventListener('click', function () {
-                var fragment = template.content.cloneNode(true);
-                rows.appendChild(fragment);
-            });
-            rows.addEventListener('click', function (event) {
-                var button = event.target.closest('.split-row-remove');
-                if (!button) {
-                    return;
-                }
-                var all = rows.querySelectorAll('.split-row');
-                if (all.length <= 2) {
-                    return;
-                }
-                button.closest('.split-row').remove();
-            });
-        })();
-    </script>
+    <script src="<?= e(asset('assets/js/split-assignment.js')) ?>"></script>
 <?php endif; ?>

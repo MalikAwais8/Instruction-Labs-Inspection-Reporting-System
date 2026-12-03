@@ -36,6 +36,7 @@ Evaluation result is cached per request (keyed by user id + a permission-version
 | `labs.manage` | Create/edit/archive labs | structure | ✔ | – |
 | `assignments.view` | View executive assignments | structure | ✔ | – |
 | `assignments.manage` | Assign executives to blocks/labs | structure | ✔ | – |
+| `assignments.split` | Split a large quick lab between executives | structure | ✔ | – |
 | `checklists.view` | View checklist templates | checklist | ✔ | – |
 | `checklists.manage` | Create/version/activate checklist templates and items | checklist | ✔ | – |
 | `schedules.view` | View inspection schedules | schedule | ✔ | – |
@@ -91,6 +92,7 @@ Legend: **✔** granted by default · **◐** conditional · **✖** not granted
 | `labs.manage` | ✖ | ✖ | ✖ | ✖ | ✔ |
 | `assignments.view` | ✔ (own) | ✔ | ✔ | ✔ | ✔ |
 | `assignments.manage` | ✖ | (opt) | ✖ | ✖ | ✔ |
+| `assignments.split` | ✖ | (opt) | ✖ | ✖ | ✔ |
 | `checklists.view` | ✔ | ✔ | ✔ | ✔ | ✔ |
 | `checklists.manage` | ✖ | (opt) | ✖ | ✖ | ✔ |
 | `schedules.view` | ✔ | ✔ | ✔ | ✔ | ✔ |
@@ -177,6 +179,7 @@ Both write to `audit_logs` with `action = permission.granted | permission.revoke
 | Enable/disable **role and permission management** | `roles.view`, `roles.manage`, `permissions.delegate` |
 | Enable/disable **block and lab management** | `blocks.manage`, `labs.manage` (viewing stays with `*.view`) |
 | Enable/disable **executive assignment management** | `assignments.manage` |
+| Enable/disable **splitting a large lab between executives** | `assignments.split` (administrator-level; delegate explicitly) |
 | Enable/disable **checklist and template management** | `checklists.manage` |
 | Enable/disable **inspection schedule management** | `schedules.manage` |
 | Enable/disable **requirement generation only** | `schedules.generate` |

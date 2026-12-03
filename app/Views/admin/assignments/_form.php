@@ -131,9 +131,12 @@ if ($editing && $currentType === 'block') {
                             <div class="col-12">
                                 <div class="form-text">
                                     Leave both PC fields blank to keep this executive responsible for the whole lab.
-                                    All active ranges for a split lab must cover every PC exactly once; use
-                                    <a href="<?= e(route('admin.assignments.split', ['lab_id' => $assignment['lab_id']])) ?>">Split large lab</a>
-                                    to record the complete set in one step.
+                                    All active ranges for a split lab must cover every PC exactly once.
+                                    <?php if (can('assignments.split')): ?>
+                                        Use
+                                        <a href="<?= e(route('admin.assignments.split', ['lab_id' => $assignment['lab_id']])) ?>">Split large lab</a>
+                                        to record the complete set in one step.
+                                    <?php endif; ?>
                                 </div>
                             </div>
                         <?php elseif ($editing && $currentType === 'lab'): ?>

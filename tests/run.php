@@ -5927,6 +5927,8 @@ $run('large quick labs can be split from the assignments screen', static functio
     $t->same('/admin/assignments/split', (string) ($formRoute['path'] ?? ''), 'the split form must live under assignments');
     $t->same('splitForm', (string) ($formRoute['action'][1] ?? ''), 'the split form must reach the split controller action');
     $t->same('splitStore', (string) ($storeRoute['action'][1] ?? ''), 'the split submit must reach the split controller action');
+    $t->same('assignments.split', (string) ($formRoute['permission'] ?? ''), 'the split form must require the split permission');
+    $t->same('assignments.split', (string) ($storeRoute['permission'] ?? ''), 'the split submit must require the split permission');
 
     $controller = (string) file_get_contents(BASE_PATH . '/app/Http/Controllers/Admin/AssignmentController.php');
     $t->contains('public function splitForm()', $controller, 'the controller must render an eligible-lab split form');
@@ -5939,16 +5941,30 @@ $run('large quick labs can be split from the assignments screen', static functio
     $view = (string) file_get_contents(BASE_PATH . '/app/Views/admin/assignments/split.php');
     $t->contains("\$candidate['block_code']", $controller, 'the split form must load the lab block label');
     $t->contains('use ($users, $pcCount)', $view, 'the split row template must receive the lab PC count');
-    $t->contains('name="rows[][user_id]"', $view, 'each split row must choose an executive');
-    $t->contains('name="rows[][pc_start]"', $view, 'each split row must record its start PC');
-    $t->contains('name="rows[][pc_end]"', $view, 'each split row must record its end PC');
+    $t->contains('name="rows[<?= e($key) ?>][user_id]"', $view, 'each split row must group its executive by a positional key');
+    $t->contains('name="rows[<?= e($key) ?>][pc_start]"', $view, 'each split row must group its start PC by a positional key');
+    $t->contains('name="rows[<?= e($key) ?>][pc_end]"', $view, 'each split row must group its end PC by a positional key');
+    $t->ok(strpos($view, 'name="rows[][user_id]"') === false, 'the split form must not append a new row for every field');
     $t->contains('split-row-template', $view, 'the split form must support adding more executives');
+    $t->contains('data-pc-count=', $view, 'the split form must expose the lab PC count to its script');
+    $t->contains("asset('assets/js/split-assignment.js')", $view, 'the split form must load its script from an allowed external file');
+    $t->ok(strpos($view, '<script>') === false, 'the split form must not use an inline script blocked by the CSP');
+    $splitJs = (string) file_get_contents(BASE_PATH . '/public/assets/js/split-assignment.js');
+    $t->contains('function reindex()', $splitJs, 'the split script must renumber rows after add or remove');
+    $t->contains('remove.disabled = list.length <= 2', $splitJs, 'the remove button must be disabled at the two-row minimum');
     $t->contains("route('admin.assignments.split.store')", $view, 'the split form must post to the split route');
     $t->contains('csrf_field()', $view, 'the split form must carry a CSRF token');
 
     $index = (string) file_get_contents(BASE_PATH . '/app/Views/admin/assignments/index.php');
     $t->contains("route('admin.assignments.split')", $index, 'the register must link to the split form');
     $t->contains('Split large lab', $index, 'the register must label the split action');
+    $t->contains("can('assignments.split')", $index, 'the register must hide the split action without permission');
+
+    $create = (string) file_get_contents(BASE_PATH . '/app/Views/admin/assignments/create.php');
+    $t->contains("route('admin.assignments.split')", $create, 'the create screen must link to the split form');
+    $t->contains('Open split assignment', $create, 'the create screen must offer a split action for eligible labs');
+    $t->contains("can('assignments.split')", $create, 'the create screen must hide the split action without permission');
+    $t->contains("'splitLabs'", $controller, 'the create action must pass the split-eligible labs to its view');
 
     $form = (string) file_get_contents(BASE_PATH . '/app/Views/admin/assignments/_form.php');
     $t->contains('name="pc_start"', $form, 'editing a split part must expose its start PC');
@@ -5957,6 +5973,63 @@ $run('large quick labs can be split from the assignments screen', static functio
     $scheduling = (string) file_get_contents(BASE_PATH . '/app/Services/SchedulingService.php');
     $t->contains('LabSplitService', $scheduling, 'generation must use the shared split service');
     $t->contains('syncPeriodParts(', $scheduling, 'generation must create one requirement per PC part');
+});
+
+$run('split assignment rows keep each executive fields together', static function (TestAssertions $t): void {
+    $body = http_build_query([
+        'rows' => [
+            ['user_id' => '10', 'pc_start' => '1', 'pc_end' => '28'],
+            ['user_id' => '11', 'pc_start' => '29', 'pc_end' => '56'],
+            ['user_id' => '12', 'pc_start' => '57', 'pc_end' => '84'],
+            ['user_id' => '13', 'pc_start' => '85', 'pc_end' => '112'],
+        ],
+    ]);
+    parse_str($body, $parsed);
+    $t->same(4, count($parsed['rows']), 'four executives must parse as four rows');
+    $t->same('29', (string) ($parsed['rows'][1]['pc_start'] ?? ''), 'row fields must stay paired with their executive');
+    $t->same('112', (string) ($parsed['rows'][3]['pc_end'] ?? ''), 'the last row must keep its end PC');
+
+    parse_str('rows[][user_id]=10&rows[][pc_start]=1&rows[][pc_end]=28', $broken);
+    $t->same(3, count($broken['rows']), 'the old append syntax must split one row into three entries');
+
+    $splitJs = (string) file_get_contents(BASE_PATH . '/public/assets/js/split-assignment.js');
+    $t->contains('function reindex()', $splitJs, 'the split script must renumber rows after add or remove');
+    $t->contains('field.name.replace(', $splitJs, 'the split script must rewrite positional field names');
+    $t->contains("'rows[' + index + ']'", $splitJs, 'the split script must assign each row a positional key');
+    $t->contains("addButton.addEventListener('click'", $splitJs, 'the add button must append a complete row');
+    $t->contains("container.addEventListener('click'", $splitJs, 'the remove button must use delegated clicks');
+    $t->contains("template.content.cloneNode(true)", $splitJs, 'the add button must clone the complete row template');
+});
+
+$run('split lab feature is administrator-gated and delegable', static function (TestAssertions $t): void {
+    $registry = (array) config('permissions', []);
+    $t->ok(isset($registry['assignments.split']), 'the split permission must be registered');
+    $definition = (array) ($registry['assignments.split'] ?? []);
+    $t->same('structure', (string) ($definition['group'] ?? ''), 'the split permission must sit with assignments');
+    $t->ok(!empty($definition['delegable']), 'a system owner must be able to delegate the split permission');
+    $t->ok(empty($definition['owner_only']), 'the split permission must not be owner-only');
+    $t->ok(empty($definition['system']), 'the split permission must be a normal capability');
+
+    $migrationPath = BASE_PATH . '/database/migrations/0029_split_lab_permission.php';
+    $t->ok(is_file($migrationPath), 'a migration must install the split permission');
+    $migration = is_file($migrationPath) ? (string) file_get_contents($migrationPath) : '';
+    $t->contains('syncFromRegistry', $migration, 'the migration must project the permission from the registry');
+    $t->contains("system_administrator", $migration, 'the migration must grant the split permission to administrators');
+    $t->contains('PermissionService::flush()', $migration, 'the migration must clear the permission cache');
+    $t->same(1, substr_count($migration, 'function down'), 'the split permission migration must implement exactly one down method');
+    $t->contains('role_permissions', $migration, 'the migration must write the default role grant');
+
+    $seeder = (string) file_get_contents(BASE_PATH . '/database/seeders/RoleSeeder.php');
+    $t->same(1, substr_count($seeder, "'assignments.split'"), 'only the administrator role must receive split by default');
+    $adminBlock = substr($seeder, (int) strpos($seeder, "'system_administrator' => ["));
+    $t->ok(strpos($adminBlock, "'assignments.split'") !== false, 'the administrator role must keep the split permission');
+
+    $controller = (string) file_get_contents(BASE_PATH . '/app/Http/Controllers/Admin/AssignmentController.php');
+    $t->contains("can('assignments.split') && \$splitLab !== null", $controller, 'the edit form must hide PC ranges without permission');
+    $t->contains('$hasRange && !can(\'assignments.split\')', $controller, 'saving a PC range must be blocked without permission');
+
+    $form = (string) file_get_contents(BASE_PATH . '/app/Views/admin/assignments/_form.php');
+    $t->contains("can('assignments.split')", $form, 'the edit hint must hide the split link without permission');
 });
 
 $run('quick inspections only cover their PC share', static function (TestAssertions $t): void {
@@ -6001,6 +6074,9 @@ $run('quick inspections only cover their PC share', static function (TestAsserti
 
     $form = (string) file_get_contents(BASE_PATH . '/app/Views/inspections/quick_form.php');
     $t->contains('if ($multimediaCount > 0)', $form, 'the quick form must hide multimedia when this part owns none');
+    $t->contains("asset('assets/js/quick-inspection.js')", $form, 'the quick form must load its behaviour from an external script');
+    $t->ok(strpos($form, '<script>') === false, 'the quick form must not use an inline script blocked by the CSP');
+    $t->contains('data-quick-pc-total', $form, 'the quick form must expose its PC total to the external script');
     $t->contains('data-quick-all-multimedia', $form, 'quick multimedia controls must keep their bulk selector');
 });
 

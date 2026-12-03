@@ -125,6 +125,7 @@ return new class extends Seeder {
                 'labs.manage',
                 'assignments.view',
                 'assignments.manage',
+                'assignments.split',
                 'checklists.view',
                 'checklists.manage',
                 'schedules.view',

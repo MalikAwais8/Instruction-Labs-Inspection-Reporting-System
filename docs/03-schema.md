@@ -69,6 +69,7 @@ The rows below are produced by the seeders in `database/seeders/` (`php bin/cons
 | `blocks.view` / `blocks.manage` | structure | ✔ | – |
 | `labs.view` / `labs.manage` | structure | ✔ | – |
 | `assignments.view` / `assignments.manage` | structure | ✔ | – |
+| `assignments.split` | structure | ✔ | – |
 | `checklists.view` / `checklists.manage` | checklist | ✔ | – |
 | `schedules.view` / `schedules.manage` | schedule | ✔ | – |
 | `inspections.view_own` | inspections | ✔ | – |

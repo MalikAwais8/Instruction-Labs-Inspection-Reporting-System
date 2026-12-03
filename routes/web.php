@@ -1111,7 +1111,7 @@ return [
         'name'       => 'admin.assignments.split',
         'action'     => [AssignmentController::class, 'splitForm'],
         'middleware' => ['auth', 'permission'],
-        'permission' => 'assignments.manage',
+        'permission' => 'assignments.split',
     ],
     [
         'method'     => 'POST',
@@ -1119,7 +1119,7 @@ return [
         'name'       => 'admin.assignments.split.store',
         'action'     => [AssignmentController::class, 'splitStore'],
         'middleware' => ['auth', 'permission', 'csrf'],
-        'permission' => 'assignments.manage',
+        'permission' => 'assignments.split',
     ],
     [
         'method'     => 'GET',

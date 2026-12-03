@@ -41,7 +41,7 @@ $checked = static function (string $key, int $no): string {
                     <span><?= e($pcRangeLabel) ?></span>
                     <div class="d-flex gap-2">
                         <button type="button" class="btn btn-sm btn-outline-light" data-quick-all-pc>All PCs operational and powered on</button>
-                        <span class="badge text-bg-secondary" data-quick-pc-summary><?= $pcCount ?> operational</span>
+                        <span class="badge text-bg-secondary" data-quick-pc-summary data-quick-pc-total="<?= $pcCount ?>"><?= $pcCount ?> operational</span>
                     </div>
                 </div>
                 <div class="card-body">
@@ -116,52 +116,4 @@ $checked = static function (string $key, int $no): string {
     </div>
 </div>
 
-<script>
-    (function () {
-        const refresh = () => {
-            const cards = document.querySelectorAll('.quick-pc-card');
-            let good = 0;
-            cards.forEach((card) => {
-                const no = card.querySelector('input[type="checkbox"][name^="pc_ok["]').id.replace('pc_ok_', '');
-                const isOperational = !!document.querySelector('input[name="pc_ok[' + no + ']"]:checked');
-                const isPowered = !!document.querySelector('input[name="pc_power[' + no + ']"]:checked');
-                const healthy = isOperational && isPowered;
-                if (healthy) good++;
-                card.classList.toggle('border-danger', !healthy);
-                const state = card.querySelector('[data-quick-pc-state]');
-                state.textContent = healthy ? 'Operational' : 'Faulty';
-                state.className = 'badge ' + (healthy ? 'text-bg-success' : 'text-bg-danger');
-            });
-            const summary = document.querySelector('[data-quick-pc-summary]');
-            if (summary) summary.textContent = good + ' operational of <?= $pcCount ?>';
-
-            document.querySelectorAll('input[type="checkbox"][name^="multimedia_ok["]').forEach((input) => {
-                const no = input.id.replace('multimedia_ok_', '');
-                const available = !!document.querySelector('input[name="multimedia_ok[' + no + ']"]:checked');
-                const card = input.closest('.border');
-                const state = card ? card.querySelector('[data-quick-mm-state]') : null;
-                if (card) card.classList.toggle('border-danger', !available);
-                if (state) {
-                    state.textContent = available ? 'Available' : 'Unavailable';
-                    state.className = 'badge ' + (available ? 'text-bg-success' : 'text-bg-danger');
-                }
-            });
-        };
-
-        document.querySelectorAll('input[type="checkbox"]').forEach((input) => input.addEventListener('change', refresh));
-
-        const allPc = document.querySelector('[data-quick-all-pc]');
-        if (allPc) allPc.addEventListener('click', () => {
-            document.querySelectorAll('input[type="checkbox"][name^="pc_ok["], input[type="checkbox"][name^="pc_power["]').forEach((input) => { input.checked = true; });
-            refresh();
-        });
-
-        const allMultimedia = document.querySelector('[data-quick-all-multimedia]');
-        if (allMultimedia) allMultimedia.addEventListener('click', () => {
-            document.querySelectorAll('input[type="checkbox"][name^="multimedia_ok["]').forEach((input) => { input.checked = true; });
-            refresh();
-        });
-
-        refresh();
-    })();
-</script>
+<script src="<?= e(asset('assets/js/quick-inspection.js')) ?>"></script>

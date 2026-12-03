@@ -136,6 +136,7 @@ All routes are defined in `routes/web.php` as an array; `App\Support\Router` res
 | GET/POST | `/admin/blocks` | `admin.blocks.*` | `blocks.view` / `blocks.manage` | List, create, edit, archive (`deleted_at`, never hard-delete). |
 | GET/POST | `/admin/labs` | `admin.labs.*` | `labs.view` / `labs.manage` | Labs nested under blocks; `requires_inspection` flag. |
 | GET/POST | `/admin/assignments` | `admin.assignments.*` | `assignments.view` / `assignments.manage` | Executive ↔ block/lab, effective-dated. |
+| GET/POST | `/admin/assignments/split` | `admin.assignments.split*` | `assignments.split` | Split a large quick lab into consecutive PC ranges (administrator-gated, delegable). |
 | **Checklists** |||||
 | GET | `/admin/checklists` | `admin.checklists.index` | `checklists.view` | Template versions + status. |
 | POST | `/admin/checklists` | `admin.checklists.store` | `checklists.manage` | New template (code + name). |
